@@ -1,7 +1,7 @@
 import sbt.*
 
 object V:
-  val zio = "2.1.27"
+  val zio = "2.1.28"
   val zioHttp = "3.12.0"
   val monocle = "3.3.0"
   val apollo = "1.8.8"
