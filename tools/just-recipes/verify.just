@@ -65,6 +65,16 @@ authorization-verus *args:
 rotation-verus *args:
     nix develop --ignore-environment --keep HOME ./verification/verus --command python3 -B verification/tools/rotation_verus.py "$@"
 
+# Check ordered V1 key-only rotation over a bounded symbolic domain
+[positional-arguments]
+rotation-kani *args:
+    nix develop --ignore-environment --keep HOME ./verification/kani --command python3 -B verification/tools/rotation_kani.py "$@"
+
+# Recheck the bounded rotation claims and optionally a saved campaign identity
+[positional-arguments]
+audit-rotation-kani *args:
+    nix develop --ignore-environment --keep HOME ./verification/kani --command python3 -B verification/tools/rotation_kani.py --audit "$@"
+
 # Check AUTH.SIGNED on the finite symbolic domain and replay isolated counterexamples
 [positional-arguments]
 authorization-kani *args:
