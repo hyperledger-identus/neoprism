@@ -1,0 +1,8 @@
+// AUTH.ROLE / Prism.eligible: one required usage per class.
+#[vstd::prelude::verus_spec(result =>
+    ensures
+        result == (usage == match class {
+            OperationClass::NonStorage => KeyUsage::MasterKey,
+            OperationClass::Storage => KeyUsage::VdrKey,
+        }),
+)]

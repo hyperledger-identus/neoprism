@@ -1,0 +1,20 @@
+// AUTH.SIGNED / Prism.authorized, with classify and eligible inlined.
+// A total callback is callable on every triple and its contract determines
+// one Boolean: success is precisely permission to return true on that triple.
+#[vstd::prelude::verus_spec(result =>
+    requires
+        forall|k: K, m: M, s: S| #[trigger] verify.requires((k, m, s)),
+        forall|k: K, m: M, s: S, b: bool| #[trigger] verify.ensures((k, m, s), b)
+            ==> b == verify.ensures((k, m, s), true),
+    ensures
+        result.is_ok() == match (signer, operation) {
+            (Some(key), Some((kind, message))) =>
+                !key.revoked && key.usage == match kind {
+                    Kind::CreateDid | Kind::UpdateDid | Kind::DeactivateDid | Kind::ProtocolVersionUpdate =>
+                        KeyUsage::MasterKey,
+                    Kind::CreateStorage | Kind::UpdateStorage | Kind::DeactivateStorage =>
+                        KeyUsage::VdrKey,
+                } && verify.ensures((key.key, message, signature), true),
+            _ => false,
+        },
+)]
