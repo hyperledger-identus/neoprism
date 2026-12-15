@@ -18,6 +18,7 @@ use crate::proto::prism_version::ProtoProtocolVersionUpdate;
 
 #[cfg(test)]
 mod authorization_tests;
+mod rotation_adapter;
 
 #[derive(Debug, Clone)]
 pub struct V1Processor {
@@ -121,13 +122,26 @@ impl OperationProcessorOps for V1Processor {
             Err(DidStateConflictError::UnmatchedPreviousOperationHash)?
         }
 
-        // clone and mutate candidate state
-        let mut candidate_state = state.clone();
         let prism_operation = PrismOperation {
             operation: Some(Operation::UpdateDid(operation)),
             special_fields: prism_operation_special_fields,
         };
-        candidate_state.with_last_operation_hash(prism_operation.operation_hash());
+        let next = prism_operation.operation_hash();
+        if let Some(result) = rotation_adapter::key_only(
+            state,
+            &parsed_operation.actions,
+            &metadata,
+            next,
+            self.parameters.max_public_keys,
+        ) {
+            let candidate = result?;
+            UpdateDidValidator::validate_services(&self.parameters, &candidate)?;
+            return Ok(candidate);
+        }
+
+        // Mixed batches keep their original interleaved key/service/context semantics.
+        let mut candidate_state = state.clone();
+        candidate_state.with_last_operation_hash(next);
         for action in parsed_operation.actions {
             apply_update_action(&mut candidate_state, action, &metadata)?;
         }
@@ -296,7 +310,12 @@ impl Validator for UpdateDidValidator {
             })?
         }
 
-        // check service count does not exeed limit
+        Self::validate_services(param, state)
+    }
+}
+
+impl UpdateDidValidator {
+    fn validate_services(param: &OperationParameters, state: &DidStateRc) -> Result<(), ProcessError> {
         if state.services.len() > param.max_services {
             Err(DidStateConflictError::AfterUpdateServiceExceedLimit {
                 limit: param.max_services,

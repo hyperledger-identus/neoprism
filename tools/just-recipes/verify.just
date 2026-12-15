@@ -39,3 +39,13 @@ authorization-spec *args:
 [positional-arguments]
 authorization-aeneas *args:
     nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/authorization.py aeneas "$@"
+
+# Run the V1 key-only production kernel and four isolated mutants without extraction
+[positional-arguments]
+rotation *args:
+    python3 -B verification/tools/rotation.py rust "$@"
+
+# Execute the method and retained-limit Lean examples independently of Rust
+[positional-arguments]
+rotation-spec *args:
+    nix develop --ignore-environment --keep HOME ./verification#lean --command python3 -B verification/tools/rotation.py lean "$@"
