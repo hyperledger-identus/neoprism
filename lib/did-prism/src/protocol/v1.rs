@@ -2,7 +2,7 @@ use identus_apollo::crypto::Verifiable;
 use identus_apollo::crypto::secp256k1::Secp256k1PublicKey;
 use protobuf::SpecialFields;
 
-use super::kernel::{OperationClass, is_eligible};
+use super::authorization::{Denial, Kind, Signer, authorize};
 use super::{DidStateConflictError, DidStateRc, OperationProcessor, OperationProcessorOps, ProcessError};
 use crate::did::Error as DidError;
 use crate::did::operation::{
@@ -42,42 +42,41 @@ impl V1Processor {
         let key_id = PublicKeyId::parse(&signed_operation.signed_with, self.parameters.max_id_size)
             .map_err(|e| ProcessError::SignedPrismOperationInvalidSignedWith { source: e })?;
 
-        let Some(pk) = state.public_keys.get(&key_id) else {
-            Err(ProcessError::SignedPrismOperationSignedWithKeyNotFound { id: key_id })?
-        };
-
-        if pk.is_revoked() {
-            Err(ProcessError::SignedPrismOperationSignedWithRevokedKey { id: key_id.clone() })?
-        }
-
-        let operation = signed_operation
-            .operation
-            .as_ref()
-            .ok_or(ProcessError::SignedPrismOperationMissingOperation)?;
-        let operation_inner = operation
-            .operation
-            .as_ref()
-            .ok_or(ProcessError::SignedPrismOperationMissingOperation)?;
-        let class = match operation_inner {
-            Operation::CreateStorageEntry(_)
-            | Operation::UpdateStorageEntry(_)
-            | Operation::DeactivateStorageEntry(_) => OperationClass::Storage,
-            Operation::CreateDid(_)
-            | Operation::UpdateDid(_)
-            | Operation::DeactivateDid(_)
-            | Operation::ProtocolVersionUpdate(_) => OperationClass::NonStorage,
-        };
-        let key = &pk.get().data;
-        let usage = key.usage();
-        let verifier = match (is_eligible(usage, class), key) {
-            (true, PublicKeyData::Master { data } | PublicKeyData::Vdr { data }) => data,
-            _ => return Err(ProcessError::SignedPrismOperationSignedWithInvalidKey { id: key_id, usage }),
-        };
-
-        if !verify(verifier, &operation.encode_to_vec(), &signed_operation.signature) {
-            return Err(ProcessError::SignedPrismOperationInvalidSignature);
-        }
-        Ok(())
+        let signer = state.public_keys.get(&key_id).map(|pk| Signer {
+            usage: pk.get().data.usage(),
+            revoked: pk.is_revoked(),
+            key: &pk.get().data,
+        });
+        let operation = signed_operation.operation.as_ref().and_then(|operation| {
+            let kind = match operation.operation.as_ref()? {
+                Operation::CreateDid(_) => Kind::CreateDid,
+                Operation::UpdateDid(_) => Kind::UpdateDid,
+                Operation::DeactivateDid(_) => Kind::DeactivateDid,
+                Operation::ProtocolVersionUpdate(_) => Kind::ProtocolVersionUpdate,
+                Operation::CreateStorageEntry(_) => Kind::CreateStorage,
+                Operation::UpdateStorageEntry(_) => Kind::UpdateStorage,
+                Operation::DeactivateStorageEntry(_) => Kind::DeactivateStorage,
+            };
+            Some((kind, operation))
+        });
+        authorize(
+            signer,
+            operation,
+            signed_operation.signature.as_slice(),
+            |key, op, signature| match key {
+                PublicKeyData::Master { data } | PublicKeyData::Vdr { data } => {
+                    verify(data, &op.encode_to_vec(), signature)
+                }
+                _ => false,
+            },
+        )
+        .map_err(|reason| match reason {
+            Denial::MissingKey => ProcessError::SignedPrismOperationSignedWithKeyNotFound { id: key_id },
+            Denial::Revoked => ProcessError::SignedPrismOperationSignedWithRevokedKey { id: key_id },
+            Denial::MissingOperation => ProcessError::SignedPrismOperationMissingOperation,
+            Denial::InvalidKey(usage) => ProcessError::SignedPrismOperationSignedWithInvalidKey { id: key_id, usage },
+            Denial::InvalidSignature => ProcessError::SignedPrismOperationInvalidSignature,
+        })
     }
 }
 

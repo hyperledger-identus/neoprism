@@ -16,6 +16,8 @@ class Audit(unittest.TestCase):
         shutil.copytree("verification", root / "verification")
         for path in (
             Path("lib/did-prism/src/protocol/kernel/mod.rs"),
+            Path("lib/did-prism/src/protocol/kernel/authorization.rs"),
+            Path("tools/just-recipes/verify.just"),
             Path("lib/did-prism/src/did/operation/usage.rs"),
         ):
             (root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -32,7 +34,7 @@ class Audit(unittest.TestCase):
                 "--ignore-environment",
                 "--keep",
                 "HOME",
-                f"{Path('verification').resolve()}#{'aeneas' if args else 'lean'}",
+                f"{Path('verification').resolve()}#{'aeneas' if args and '--spec' not in args else 'lean'}",
                 "--command",
                 "python3",
                 "-B",
@@ -150,12 +152,54 @@ class Audit(unittest.TestCase):
             root, "status unsupported", "--evidence", "proof.json", status="unsupported"
         )
 
+    def test_authorization_rejects_weakened_claim(self) -> None:
+        root = self.fixture()
+        path = root / "verification/lean/Prism/Theorems/Authorization.lean"
+        path.write_text(
+            "import Prism.Spec.Authorization\n"
+            "theorem Prism.authorized_iff : True := by trivial\n"
+        )
+        self.assert_gap(
+            root,
+            "Prism.authorized_iff: theorem type mismatch",
+            "--rule",
+            "AUTH.SIGNED",
+            "--spec",
+        )
+
+    def test_authorization_rejects_opaque_model(self) -> None:
+        root = self.fixture()
+        path = root / "verification/lean/Prism/Spec/Authorization.lean"
+        path.write_text(
+            path.read_text()
+            .replace("namespace Prism", "namespace Prism\nopaque bypass : Bool := true")
+            .replace("  match signer", "  let _ := bypass\n  match signer")
+        )
+        self.assert_gap(
+            root, "opaque dependency Prism.bypass", "--rule", "AUTH.SIGNED", "--spec"
+        )
+
+    def test_authorization_refinement(self) -> None:
+        result = subprocess.run(
+            ["just", "verify::audit", "--rule", "AUTH.SIGNED"],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        evidence = json.loads(result.stdout)
+        self.assertEqual(evidence["target"], "authorization")
+        self.assertEqual(evidence["status"], "proven")
+        checks = "\n".join(evidence["diagnostics"])
+        self.assertIn("Prism.authorized_iff", checks)
+        self.assertIn("Prism.Refinement.authorize_refines", checks)
+
     def test_unaudited_rule_not_credited_for_eligibility(self) -> None:
         self.assert_gap(
             self.fixture(),
-            "no audit for AUTH.SIGNED",
+            "no audit for AUTH.UNKNOWN",
             "--rule",
-            "AUTH.SIGNED",
+            "AUTH.UNKNOWN",
             status="unsupported",
         )
 

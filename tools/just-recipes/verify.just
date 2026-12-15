@@ -19,8 +19,23 @@ spec *args:
 aeneas *args:
     nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/eligibility.py aeneas "$@"
 
-# Regenerate and inspect eligibility declarations. Use --spec for independent Lean only.
+# Inspect AUTH.ROLE (default) or --rule AUTH.SIGNED. Use --spec for independent Lean only.
 [positional-arguments]
 audit *args:
     shell=aeneas; for arg in "$@"; do if [ "$arg" = --spec ]; then shell=lean; fi; done; \
     nix develop --ignore-environment --keep HOME "./verification#$shell" --command python3 -B verification/tools/audit.py "$@"
+
+# Exercise production authorization examples and isolated mutants without extraction
+[positional-arguments]
+authorization *args:
+    python3 -B verification/tools/authorization.py rust "$@"
+
+# Prove AUTH.SIGNED in the independent model
+[positional-arguments]
+authorization-spec *args:
+    nix develop --ignore-environment --keep HOME ./verification#lean --command python3 -B verification/tools/authorization.py lean "$@"
+
+# Regenerate production authorization, prove refinement and check all four mutants
+[positional-arguments]
+authorization-aeneas *args:
+    nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/authorization.py aeneas "$@"

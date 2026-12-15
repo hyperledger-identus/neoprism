@@ -1,4 +1,4 @@
-"""Regenerate and audit AUTH.ROLE from source. No trust in proof logs or cached oleans."""
+"""Regenerate and audit Lean proofs from source. No trust in proof logs or cached oleans."""
 
 import argparse
 import json
@@ -10,13 +10,21 @@ import time
 import tomllib
 from pathlib import Path
 
+import authorization
 import eligibility
 from eligibility import LEAN, RULES, compile_lean, run
 from evidence import Evidence, fingerprint
 
 AUDIT = LEAN / "Audit.lean"
-SPEC_CHECK = LEAN / "Audit/Eligibility.lean"
-REFINEMENT_CHECK = LEAN / "Audit/EligibilityRefinement.lean"
+# The expected declarations are maintained separately from the rule catalogue.
+MODELS = {
+    "AUTH.ROLE": (eligibility, "Eligibility", "eligibility.kernel.is_eligible"),
+    "AUTH.SIGNED": (
+        authorization,
+        "Authorization",
+        "authorization.authorization.authorize",
+    ),
+}
 
 
 class Gap(ValueError):
@@ -72,17 +80,17 @@ def check_evidence(path: Path, record: Evidence, tool: str) -> None:
             raise Gap(f"{path}: mismatched {field}; regenerate {tool} evidence")
 
 
-def identity(tool: str) -> dict[str, str]:
-    checks = [Path("verification/tools/audit.py"), AUDIT, SPEC_CHECK]
+def identity(tool: str, rule: str = "AUTH.ROLE") -> dict[str, str]:
+    model, name, _ = MODELS[rule]
+    checks = [Path("verification/tools/audit.py"), AUDIT, LEAN / f"Audit/{name}.lean"]
     if tool == "aeneas":
-        checks.append(REFINEMENT_CHECK)
-    return {**eligibility.identity(tool), "audit": fingerprint(checks)}
+        checks.append(LEAN / f"Audit/{name}Refinement.lean")
+    return {**model.identity(tool), "audit": fingerprint(checks)}
 
 
-def audit_eligibility(
-    record: Evidence, out: Path, tool: str, evidence: Path | None
-) -> None:
-    record.identity = identity(tool)
+def audit_lean(record: Evidence, out: Path, tool: str, evidence: Path | None) -> None:
+    model, name, implementation = MODELS[record.rule]
+    record.identity = identity(tool, record.rule)
     rule = catalogue(record)
     record.domain = rule["domain"]
     record.assumptions = ["Lean kernel", *rule["assumptions"]]
@@ -107,32 +115,33 @@ def audit_eligibility(
     if evidence:
         check_evidence(evidence, record, tool)
     os.environ["LEAN_PATH"] = str(out.resolve())
-    for module in (eligibility.SPEC, eligibility.THEOREMS, AUDIT):
+    if model is authorization:
+        compile_lean(eligibility.SPEC, out)
+    for module in (model.SPEC, model.THEOREMS, AUDIT):
         compile_lean(module, out)
-    check_declarations(record, out, SPEC_CHECK, rule["spec"], rule["theorems"])
+    check_declarations(
+        record, out, LEAN / f"Audit/{name}.lean", rule["spec"], rule["theorems"]
+    )
     if tool == "aeneas":
         record.status = "tool_error"
         backend = run("bash", eligibility.BACKEND)
         os.environ["LEAN_PATH"] = f"{out.resolve()}:{backend}"
-        eligibility.extract(record, out, eligibility.DRIVER)
-        compile_lean(eligibility.PROOF, out)
+        model.extract(record, out, model.DRIVER)
+        compile_lean(model.PROOF, out)
         check_declarations(
             record,
             out,
-            REFINEMENT_CHECK,
-            "eligibility.kernel.is_eligible",
+            LEAN / f"Audit/{name}Refinement.lean",
+            implementation,
             [rule["refinement"]],
         )
-    if record.identity != identity(tool):
+    if record.identity != identity(tool, record.rule):
         raise ValueError("inputs changed during audit; regenerate evidence")
     record.status = "proven"
 
 
 TARGETS = {"AUTH.ROLE": "eligibility", "AUTH.SIGNED": "authorization"}
-AUDITS = {
-    ("AUTH.ROLE", "lean"): audit_eligibility,
-    ("AUTH.ROLE", "aeneas"): audit_eligibility,
-}
+AUDITS = {(rule, tool): audit_lean for rule in MODELS for tool in ("lean", "aeneas")}
 
 
 def main() -> int:
@@ -140,7 +149,7 @@ def main() -> int:
     parser.add_argument("--rule", default="AUTH.ROLE")
     parser.add_argument("--spec", action="store_true")
     parser.add_argument(
-        "--evidence", type=Path, help="also require a matching #400 proof record (JSON)"
+        "--evidence", type=Path, help="also require a matching proof record (JSON)"
     )
     args = parser.parse_args()
     tool = "lean" if args.spec else "aeneas"
@@ -153,7 +162,7 @@ def main() -> int:
         if audit is None:
             record.status = "unsupported"
             raise Gap(
-                f"no audit for {record.rule}/{tool}; not covered by the eligibility audit"
+                f"no audit for {record.rule}/{tool}; not covered by the Lean audit"
             )
         Path("target/verification").mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
