@@ -196,3 +196,29 @@ tests = [
   "rotation_tests::late_failure",
   "rotation_tests::replace_last_master",
 ]
+
+[[rules]]
+id = "ROT.HISTORY"
+target = "rotation"
+clauses = [
+  "method:575-595,641-654,658-672 (continue after failure, retained map, update postconditions)",
+]
+requirement = """
+Iterate ROT.ATOMIC in supplied order. Preserve a live master, unique reserved
+IDs including revoked records, and the selected key limit at every boundary.
+Rejections preserve the pre-state and do not stop subsequent rotations."""
+domain = "Arbitrary finite ordered key-only histories, fixed profile and key limit."
+assumptions = [
+  "Conditional initialization: unique retained IDs, a live master and the profile limit. Creation not verified.",
+  "Stable logical IDs; contextual batches only. No authorization, resolver or ledger ordering proof.",
+]
+spec = "Prism.Rotation.history"
+theorems = [
+  "Prism.Rotation.step_preserves",
+  "Prism.Rotation.history_preserves",
+  "Prism.Rotation.reserved_add_rejected",
+]
+production = [ "protocol::rotation::update" ]
+refinement = "Prism.Refinement.Rotation.history_refines"
+obligation = "Repeated generated calls agree with the retained-policy decisions and final map and head under fixed slot naming."
+tests = [ "Prism.Rotation.HistoryExamples", "rotation::failed_batches_preserve_the_published_state_and_outgoing_authority" ]
