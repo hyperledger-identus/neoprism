@@ -44,3 +44,43 @@ tests = [
   "authorization::published_operations_check_usage_before_signature_and_dispatch",
   "ssi_operation_parse::key_usage_parse_all_variants",
 ]
+
+[[rules]]
+id = "AUTH.SIGNED"
+target = "authorization"
+clauses = [
+  "method:28-31,222-252,287-298,365-369 (kinds, key, message and signature)",
+  "method:617-636,639-647,712-725,727-738 (candidate vs live pre-state signer)",
+  "method:371-382,398-409 (unsigned unpublished initialization)",
+  "vdr:23-43,88-96,148-154,196-213,437-477,556-568,656-696 (storage profile)",
+]
+requirement = """
+The named key must exist, be live, satisfy AUTH.ROLE for this operation and
+verify the signature on the inner operation. Classify create/update/deactivate
+DID and version update as method operations, create/update/deactivate storage
+as storage. Use candidate keys at published initialization, pre-state keys
+thereafter. Unsigned long-form initialization is not publication."""
+ambiguity = """
+Inherit AUTH.ROLE profile and version limitations. Present means unrevoked.
+Error precedence is a production compatibility check, not a method mandate."""
+domain = "Optional selected key (8 usages, live/revoked), optional operation (7 kinds), arbitrary key, message and signature values"
+assumptions = [
+  "Starts after ID parsing and lookup; candidate/pre-state choice, routing, key material, usage and revocation conversion are adapter obligations.",
+  "Typed Kind to class is covered. Protobuf oneof to Kind, absent payload mapping and error translation are not.",
+  "Total verification predicate on selected key, message and signature. Production adapter uses re-encoded PrismOperation, not necessarily original wire bytes; codec and crypto unproved.",
+]
+production = [
+  "protocol::authorization::authorize",
+  "protocol::kernel::is_eligible",
+  "protocol::v1::V1Processor::check_signature_with",
+]
+spec = "Prism.authorized"
+theorems = [ "Prism.authorized_iff" ]
+refinement = "Prism.Refinement.authorize_refines"
+obligation = "Return without modeled failure or divergence and agree on both acceptance and rejection."
+tests = [
+  "authorization::only_initial_publication_uses_candidate_keys",
+  "authorization::published_operations_check_usage_before_signature_and_dispatch",
+  "authorization_tests::checks_signer_before_payload_and_skips_verification_on_rejection",
+  "authorization_tests::verifies_once_with_selected_key_reencoded_operation_and_original_signature",
+]
