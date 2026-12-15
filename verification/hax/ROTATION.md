@@ -39,13 +39,14 @@ The command checks these diagnostics; it never imports this module.
 
 A separate clean extraction under `validator/` selects just
 `rotation::rotation::validate`. Lean accepts the
-[validator theorem](../lean/Prism/Refinement/HaxValidation.lean), but
-the [dependency audit](../lean/Audit/HaxValidation.lean) **rejects** it.
-The axiom report lists `propext`, `Classical.choice` and `Quot.sound`.
-The stricter transitive check finds opaque `String.Internal.append`
-(via Lean arithmetic lemmas, indexed access and panic formatting).
-This is not evidence of a Rust panic. Do not bypass the opacity check or
-credit the validator, let alone the batch.
+[validator theorem](../lean/Prism/Refinement/HaxValidation.lean).
+The [audit](../lean/Audit/HaxValidation.lean) checks both definition
+origins, the elaborated claim and transitive dependencies. Axioms:
+`propext`, `Classical.choice` and `Quot.sound`. The only reviewed opaque
+primitive is `String.Internal.append` from `Init.Data.String.Bootstrap`
+(as in the Aeneas rotation audit). Lean arithmetic lemmas pull it in via
+indexed access and panic formatting, not Rust protocol logic. This is a
+result about **final validation only**, not an audited update proof.
 
 ## Scope of the attempt
 
