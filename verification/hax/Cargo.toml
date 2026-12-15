@@ -1,0 +1,11 @@
+# Staged in a disposable directory with the shared production translation root.
+[workspace]
+
+[package]
+name    = "authorization"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../authorization.rs"
