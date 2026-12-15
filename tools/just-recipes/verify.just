@@ -39,3 +39,8 @@ authorization-spec *args:
 [positional-arguments]
 authorization-aeneas *args:
     nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/authorization.py aeneas "$@"
+
+# Check production authorization with Verus, or --audit [--evidence PATH] for a fresh clean proof
+[positional-arguments]
+authorization-verus *args:
+    nix develop --ignore-environment --keep HOME ./verification/verus --command python3 -B verification/tools/verus.py "$@"
