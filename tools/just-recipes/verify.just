@@ -85,6 +85,11 @@ authorization-kani *args:
 audit-kani *args:
     nix develop --ignore-environment --keep HOME ./verification/kani --command python3 -B verification/tools/kani.py --audit "$@"
 
+# Reproduce the hax V1 rotation extraction gap; --audit skips mutants
+[positional-arguments]
+rotation-hax *args:
+    nix develop --ignore-environment --keep HOME ./verification/hax --command python3 -B verification/tools/rotation_hax.py "$@"
+
 # Regenerate AUTH.SIGNED via hax's independent legacy-lean backend
 [positional-arguments]
 authorization-hax *args:
