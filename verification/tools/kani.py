@@ -118,6 +118,7 @@ def verify(
     assertion: str,
     covers: set[str],
     mutant: bool,
+    unreachable: frozenset[tuple[str, str]] = frozenset(),
 ) -> str:
     """Require exactly one decision assertion, every witness and all default safety checks."""
     command = [
@@ -169,7 +170,19 @@ def verify(
         or len(decisions) != 1
     ):
         raise ValueError(f"unexpected obligations for {harness}: {log}")
+    unreachable_checks = []
     for check in checks:
+        # Some library assertions are statically unreachable for concrete types.
+        # Only permit explicitly reviewed sites, never a decision or cover.
+        site = (check["function"], check["description"])
+        if (
+            check["category"] == "assertion"
+            and check["status"] == "Unreachable"
+            and check != decisions[0]
+            and site in unreachable
+        ):
+            unreachable_checks.append(site)
+            continue
         expected = "Satisfied" if check["category"] == "cover" else "Success"
         if check["status"] != (status if check == decisions[0] else expected):
             raise ValueError(f"unexpected Kani property: {check}")
@@ -183,7 +196,10 @@ def verify(
     summary = result.stdout.split("SUMMARY:")[-1].split("Concrete playback unit test")[
         0
     ]
-    return f"{harness}: {len(checks)} checks; covers: {witnesses}\n{summary.strip()}"
+    return (
+        f"{harness}: {len(checks)} checks; covers: {witnesses}\n"
+        f"Unreachable library assertions: {unreachable_checks}\n{summary.strip()}"
+    )
 
 
 def check(record: Evidence, out: Path, evidence: Path | None) -> None:
