@@ -19,6 +19,7 @@ use crate::proto::prism_storage::{ProtoCreateStorageEntry, ProtoDeactivateStorag
 use crate::proto::prism_version::ProtoProtocolVersionUpdate;
 
 pub mod error;
+mod kernel;
 pub mod resolver;
 mod v1;
 

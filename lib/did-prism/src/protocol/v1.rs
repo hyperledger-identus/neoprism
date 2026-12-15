@@ -2,6 +2,7 @@ use identus_apollo::crypto::Verifiable;
 use identus_apollo::crypto::secp256k1::Secp256k1PublicKey;
 use protobuf::SpecialFields;
 
+use super::kernel::{OperationClass, is_eligible};
 use super::{DidStateConflictError, DidStateRc, OperationProcessor, OperationProcessorOps, ProcessError};
 use crate::did::Error as DidError;
 use crate::did::operation::{
@@ -57,32 +58,25 @@ impl V1Processor {
             .operation
             .as_ref()
             .ok_or(ProcessError::SignedPrismOperationMissingOperation)?;
-        let is_storage_entry = matches!(
-            operation_inner,
-            Operation::CreateStorageEntry(_) | Operation::UpdateStorageEntry(_) | Operation::DeactivateStorageEntry(_)
-        );
+        let class = match operation_inner {
+            Operation::CreateStorageEntry(_)
+            | Operation::UpdateStorageEntry(_)
+            | Operation::DeactivateStorageEntry(_) => OperationClass::Storage,
+            Operation::CreateDid(_)
+            | Operation::UpdateDid(_)
+            | Operation::DeactivateDid(_)
+            | Operation::ProtocolVersionUpdate(_) => OperationClass::NonStorage,
+        };
+        let key = &pk.get().data;
+        let usage = key.usage();
+        let verifier = match (is_eligible(usage, class), key) {
+            (true, PublicKeyData::Master { data } | PublicKeyData::Vdr { data }) => data,
+            _ => return Err(ProcessError::SignedPrismOperationSignedWithInvalidKey { id: key_id, usage }),
+        };
 
-        match &pk.get().data {
-            PublicKeyData::Master { data } if !is_storage_entry => {
-                let signature = signed_operation.signature.as_slice();
-                let message = operation.encode_to_vec();
-                if !verify(data, &message, signature) {
-                    Err(ProcessError::SignedPrismOperationInvalidSignature)?
-                }
-            }
-            PublicKeyData::Vdr { data } if is_storage_entry => {
-                let signature = signed_operation.signature.as_slice();
-                let message = operation.encode_to_vec();
-                if !verify(data, &message, signature) {
-                    Err(ProcessError::SignedPrismOperationInvalidSignature)?
-                }
-            }
-            pk => Err(ProcessError::SignedPrismOperationSignedWithInvalidKey {
-                id: key_id,
-                usage: pk.usage(),
-            })?,
+        if !verify(verifier, &operation.encode_to_vec(), &signed_operation.signature) {
+            return Err(ProcessError::SignedPrismOperationInvalidSignature);
         }
-
         Ok(())
     }
 }
