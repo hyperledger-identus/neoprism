@@ -1,5 +1,6 @@
 mod ssi;
 mod storage;
+mod usage;
 
 use std::str::FromStr;
 
@@ -8,6 +9,7 @@ use identus_apollo::hex::HexStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub use ssi::*;
 pub use storage::*;
+pub use usage::KeyUsage;
 
 use crate::prelude::SignedPrismOperation;
 use crate::proto::MessageExt;
