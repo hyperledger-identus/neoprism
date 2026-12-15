@@ -104,3 +104,43 @@ rotation-hax *args:
 [positional-arguments]
 authorization-hax *args:
     nix develop --ignore-environment --keep HOME ./verification/hax --command python3 -B verification/tools/hax.py "$@"
+
+# Print current coverage as JSON; nonzero if any selected check has gaps
+[positional-arguments]
+report-json *args:
+    @python3 -B verification/tools/suite.py report --json "$@"
+
+# Run checks and fresh integrity audits; --cached reuses matching successes
+[positional-arguments]
+all *args:
+    @python3 -B verification/tools/suite.py all "$@"
+
+# Regenerate the suite's clean audits (excludes examples and mutants)
+[positional-arguments]
+audit-all *args:
+    @python3 -B verification/tools/suite.py audit "$@"
+
+# Check shared isolated mutants, clean reruns and applicable audits
+[positional-arguments]
+mutations *args:
+    @python3 -B verification/tools/suite.py mutations "$@"
+
+# Print current terminal coverage; use --verbose for full diagnostics
+[positional-arguments]
+report *args:
+    @python3 -B verification/tools/suite.py report "$@"
+
+# Run both targets with hax, including the rotation extraction blocker
+[positional-arguments]
+hax *args:
+    @just verify::all --only authorization-hax rotation-hax "$@"
+
+# Run both targets with Verus
+[positional-arguments]
+verus *args:
+    @just verify::all --only authorization-verus rotation-verus "$@"
+
+# Run both bounded Kani targets
+[positional-arguments]
+kani *args:
+    @just verify::all --only authorization-kani rotation-kani "$@"

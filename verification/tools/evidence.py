@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import resource
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -45,4 +46,7 @@ class Evidence:
     artifacts: str | None = None
 
     def emit(self) -> None:
+        self.measurements.setdefault(
+            "max_child_rss_kib", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        )
         print(json.dumps(asdict(self), sort_keys=True))
