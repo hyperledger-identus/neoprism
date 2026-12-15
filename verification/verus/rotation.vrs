@@ -1,0 +1,209 @@
+// A key ID is its slot; vacancies aren't associations. The adapter supplies
+// one slot per ID, including fresh IDs. No executable K/T/H equality needed.
+type Slots<K, T> = Seq<Option<Record<K, T>>>;
+type Snapshot<K, T, H> = (H, Slots<K, T>);
+
+// ROT.ID / ROT.ORDER. None is the absorbing failure of an ordered prefix.
+spec fn change<K, T>(slots: Slots<K, T>, action: Action<K>, now: T) -> Option<Slots<K, T>> {
+    match action {
+        Action::Add(id, key, master) =>
+            if id < slots.len() && slots[id as int].is_none() {
+                Some(slots.update(id as int, Some(Record { key, master, added: now, revoked: None })))
+            } else {
+                None
+            },
+        Action::Remove(id) =>
+            if id < slots.len() && slots[id as int].is_some() && slots[id as int].unwrap().revoked.is_none() {
+                Some(slots.update(id as int, Some(Record {
+                    revoked: Some(now),
+                    ..slots[id as int].unwrap()
+                })))
+            } else {
+                None
+            },
+    }
+}
+
+spec fn prefix<K, T>(slots: Slots<K, T>, actions: Seq<Action<K>>, now: T, n: nat) -> Option<Slots<K, T>>
+    decreases n,
+{
+    if n == 0 {
+        Some(slots)
+    } else {
+        match prefix(slots, actions, now, (n - 1) as nat) {
+            None => None,
+            Some(s) => change(s, actions[n - 1], now),
+        }
+    }
+}
+
+// ROT.LIMIT uses the V1 retained profile, including revoked records.
+spec fn retained<K, T>(slots: Slots<K, T>, n: nat) -> nat
+    decreases n,
+{
+    if n == 0 {
+        0
+    } else {
+        retained(slots, (n - 1) as nat) + if slots[n - 1].is_some() { 1nat } else { 0nat }
+    }
+}
+
+spec fn live<K, T>(slot: Option<Record<K, T>>) -> bool {
+    slot.is_some() && slot.unwrap().master && slot.unwrap().revoked.is_none()
+}
+
+spec fn has_master<K, T>(slots: Slots<K, T>, n: nat) -> bool {
+    exists|i: int| 0 <= i < n && live(#[trigger] slots[i])
+}
+
+// ROT.FINAL applies only after the last action.
+spec fn valid<K, T>(slots: Slots<K, T>, limit: usize) -> bool {
+    has_master(slots, slots.len()) && retained(slots, slots.len()) <= limit
+}
+
+// Any failed action rejects the whole batch, regardless of its suffix.
+proof fn failed_prefix<K, T>(slots: Slots<K, T>, actions: Seq<Action<K>>, now: T, n: nat, m: nat)
+    requires n <= m <= actions.len(),
+    ensures prefix(slots, actions, now, n).is_none() ==> prefix(slots, actions, now, m).is_none(),
+    decreases m,
+{
+    if n < m {
+        failed_prefix(slots, actions, now, n, (m - 1) as nat);
+    }
+}
+
+pub(crate) closed spec fn snapshot<K, T, H>(state: State<K, T, H>) -> Snapshot<K, T, H> {
+    (state.head, state.keys@)
+}
+
+// ROT.ATOMIC: observe Err as no replacement, Ok as installation of exactly
+// the returned head and complete key map. The installer itself isn't checked.
+pub(crate) closed spec fn observe<K, T, H>(
+    before: Snapshot<K, T, H>,
+    result: Result<State<K, T, H>, Conflict>,
+) -> (bool, Snapshot<K, T, H>) {
+    match result {
+        Ok(state) => (true, snapshot(state)),
+        Err(_) => (false, before),
+    }
+}
+
+pub(crate) closed spec fn step<K, T, H>(
+    before: Snapshot<K, T, H>, actions: Seq<Action<K>>, now: T, next: H, limit: usize,
+) -> (bool, Snapshot<K, T, H>) {
+    match prefix(before.1, actions, now, actions.len()) {
+        Some(slots) if valid(slots, limit) => (true, (next, slots)),
+        _ => (false, before),
+    }
+}
+
+// Writing an occupied slot preserves the count; filling a vacancy adds one.
+proof fn count_write<K, T>(slots: Slots<K, T>, n: nat, id: int, record: Record<K, T>)
+    requires n <= slots.len(), 0 <= id < slots.len(),
+    ensures
+        retained(slots.update(id, Some(record)), n)
+            == retained(slots, n) + if id < n && slots[id].is_none() { 1nat } else { 0nat },
+    decreases n,
+{
+    if n > 0 {
+        count_write(slots, (n - 1) as nat, id, record);
+    }
+}
+
+// Even the *only* live master may be removed first. The decision boundary
+// is exactly one spare retained entry; the outgoing ID is still occupied.
+proof fn replacement<K, T, H>(
+    before: Snapshot<K, T, H>, outgoing: usize, fresh: usize, key: K, now: T, next: H, limit: usize,
+)
+    requires
+        outgoing < before.1.len(), live(before.1[outgoing as int]),
+        fresh < before.1.len(), before.1[fresh as int].is_none(),
+    ensures
+        ({
+            let actions = seq![Action::Remove(outgoing), Action::Add(fresh, key, true)];
+            let out = step(before, actions, now, next, limit);
+            if retained(before.1, before.1.len()) < limit {
+                out == (true, (next, before.1.update(outgoing as int, Some(Record {
+                    revoked: Some(now), ..before.1[outgoing as int].unwrap()
+                })).update(fresh as int, Some(Record { key, master: true, added: now, revoked: None }))))
+            } else {
+                out == (false, before)
+            }
+        }),
+{
+    reveal_with_fuel(prefix, 3);
+    let former = Record { revoked: Some(now), ..before.1[outgoing as int].unwrap() };
+    let added = Record { key, master: true, added: now, revoked: None };
+    let removed = before.1.update(outgoing as int, Some(former));
+    let slots = removed.update(fresh as int, Some(added));
+    count_write(before.1, before.1.len(), outgoing as int, former);
+    count_write(removed, removed.len(), fresh as int, added);
+    assert(live(slots[fresh as int]));
+}
+
+// A retained association is immutable except for live -> revoked.
+spec fn preserved<K, T>(a: Option<Record<K, T>>, b: Option<Record<K, T>>) -> bool {
+    match a {
+        None => true,
+        Some(k) => b.is_some() && k.key == b.unwrap().key && k.master == b.unwrap().master
+            && k.added == b.unwrap().added && (k.revoked.is_some() ==> a == b),
+    }
+}
+
+// No master or limit invariant on intermediate candidates.
+proof fn prefix_preserves<K, T>(
+    slots: Slots<K, T>, actions: Seq<Action<K>>, now: T, n: nat, id: int,
+)
+    requires n <= actions.len(),
+    ensures
+        match prefix(slots, actions, now, n) {
+            None => true,
+            Some(out) => slots.len() == out.len()
+                && (0 <= id < slots.len() ==> preserved(slots[id], out[id])),
+        },
+    decreases n,
+{
+    if n > 0 {
+        prefix_preserves(slots, actions, now, (n - 1) as nat, id);
+    }
+}
+
+type Batches<K, T, H> = Seq<(Seq<Action<K>>, T, H)>;
+
+// Stable names per history, not a fixed cardinality bound. To compare
+// with fresh interning, pad the union of IDs with None for absent keys.
+spec fn history<K, T, H>(
+    initial: Snapshot<K, T, H>, batches: Batches<K, T, H>, n: nat, limit: usize,
+) -> Snapshot<K, T, H>
+    decreases n,
+{
+    if n == 0 {
+        initial
+    } else {
+        let before = history(initial, batches, (n - 1) as nat, limit);
+        let (actions, now, next) = batches[n - 1];
+        step(before, actions, now, next, limit).1
+    }
+}
+
+// Induct over arbitrary prefixes, counting rejected attempts too. Start
+// from any valid snapshot (including an intermediate committed state).
+proof fn history_preserves<K, T, H>(
+    initial: Snapshot<K, T, H>, batches: Batches<K, T, H>, n: nat, limit: usize, id: int,
+)
+    requires n <= batches.len(), valid(initial.1, limit),
+    ensures
+        ({
+            let out = history(initial, batches, n, limit);
+            valid(out.1, limit) && out.1.len() == initial.1.len()
+                && (0 <= id < initial.1.len() ==> preserved(initial.1[id], out.1[id]))
+        }),
+    decreases n,
+{
+    if n > 0 {
+        history_preserves(initial, batches, (n - 1) as nat, limit, id);
+        let before = history(initial, batches, (n - 1) as nat, limit);
+        let (actions, now, _) = batches[n - 1];
+        prefix_preserves(before.1, actions, now, actions.len(), id);
+    }
+}
