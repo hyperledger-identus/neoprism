@@ -39,3 +39,13 @@ authorization-spec *args:
 [positional-arguments]
 authorization-aeneas *args:
     nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/authorization.py aeneas "$@"
+
+# Check AUTH.SIGNED on the finite symbolic domain and replay isolated counterexamples
+[positional-arguments]
+authorization-kani *args:
+    nix develop --ignore-environment --keep HOME ./verification/kani --command python3 -B verification/tools/kani.py "$@"
+
+# Regenerate the finite AUTH.SIGNED check, optionally checking a saved Kani record
+[positional-arguments]
+audit-kani *args:
+    nix develop --ignore-environment --keep HOME ./verification/kani --command python3 -B verification/tools/kani.py --audit "$@"
