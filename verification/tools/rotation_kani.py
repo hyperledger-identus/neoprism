@@ -103,56 +103,46 @@ def check(record: Evidence, out: Path, evidence: Path | None) -> None:
         "leaves 50 active (method accepts), but 51 retained (V1 rejects)."
     )
 
-    def focused(work: Path, mutation: Mutation, mutant: bool) -> str:
-        harness = rotation.WITNESSES[mutation.id][0]
-        return kani.verify(
-            work,
-            DRIVER,
-            harness,
-            record.bounds["unwind"],
-            "ROT.ATOMIC replacement mismatch",
-            set(),
-            mutant,
-            UNREACHABLE,
+    boundary_search = kani.Search(
+        harness="retained_boundary",
+        unwind=record.bounds["boundary_unwind"],
+        assertion="ROT.LIMIT retained boundary mismatch",
+        covers=frozenset({"49 live before replacement", "50 live before replacement"}),
+        unreachable=UNREACHABLE,
+    )
+    batch_search = kani.Search(
+        harness="ordered_batch",
+        unwind=record.bounds["unwind"],
+        assertion="ROT.ATOMIC state mismatch",
+        covers=frozenset(COVERS),
+        unreachable=UNREACHABLE,
+    )
+
+    def focused(work: Path, case: str, *, mutant: bool = False) -> str:
+        search = kani.Search(
+            harness=rotation.WITNESSES[case][0],
+            unwind=record.bounds["unwind"],
+            assertion="ROT.ATOMIC replacement mismatch",
+            unreachable=UNREACHABLE,
         )
+        return kani.verify(work, DRIVER, search, mutant=mutant)
 
     def verify(work: Path, mutation: Mutation | None) -> str:
         if mutation:
-            return focused(work, mutation, True)
+            return focused(work, mutation.id, mutant=True)
 
         # Keep fresh JSON reports and playback roots per harness. Run the two
         # larger, independent searches concurrently; mutations remain isolated.
         logs = []
-        for case in rotation.MUTATIONS:
-            case_work = work / case.id
+        for case in rotation.WITNESSES:
+            case_work = work / case
             stage(case_work, FILES)
-            logs.append(focused(case_work, case, False))
+            logs.append(focused(case_work, case))
         boundary = work / "boundary"
         stage(boundary, FILES)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            edge = pool.submit(
-                kani.verify,
-                boundary,
-                DRIVER,
-                "retained_boundary",
-                record.bounds["boundary_unwind"],
-                "ROT.LIMIT retained boundary mismatch",
-                {"50 retained accepted", "50 active but 51 retained rejected"},
-                False,
-                UNREACHABLE,
-            )
-            logs.append(
-                kani.verify(
-                    work,
-                    DRIVER,
-                    "ordered_batch",
-                    record.bounds["unwind"],
-                    "ROT.ATOMIC state mismatch",
-                    COVERS,
-                    False,
-                    UNREACHABLE,
-                )
-            )
+            edge = pool.submit(kani.verify, boundary, DRIVER, boundary_search)
+            logs.append(kani.verify(work, DRIVER, batch_search))
             logs.append(edge.result())
         return "\n".join(logs)
 
@@ -166,11 +156,11 @@ def check(record: Evidence, out: Path, evidence: Path | None) -> None:
         work = out / "baseline"
         stage(work, FILES)
         record.diagnostics.append(verify(work, None))
+        record.status = "bounded"
     else:
         campaign(record, out, FILES, rotation.MUTATIONS, verify, "bounded")
     if identity(audit) != record.identity:
         raise Gap("inputs changed during verification")
-    record.status = "bounded"
 
 
 def main() -> int:

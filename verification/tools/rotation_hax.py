@@ -12,7 +12,7 @@ from pathlib import Path
 import audit
 import hax
 import rotation
-from campaign import Mutation, stage
+from campaign import Mutation, attempt, prepare, stage
 from eligibility import LEAN, ROOT, RULES, compile_lean, run
 from evidence import Evidence, Status, fingerprint
 
@@ -57,16 +57,24 @@ def update(
         hax.extract(record, work, MANIFEST, "rotation::rotation::update")
     except subprocess.CalledProcessError as error:
         log = diagnostic(error)
-        if "HAX0003" not in log or "DirectAndMut" not in log:
+        if not all(marker in log for marker in ("HAX0003", "HAX0010", "DirectAndMut")):
             raise
         # hax can emit a broken module even on failure. Inspect it, never import it.
-        if not mutation and (work / "rotation.lean").is_file():
+        if not mutation:
             try:
                 run("lean", "-DwarningAsError=true", "rotation.lean", cwd=work)
             except subprocess.CalledProcessError as lean:
                 log += "\n" + "\n".join(
                     line for line in diagnostic(lean).splitlines() if "error" in line
                 )
+            if not all(
+                marker in log
+                for marker in (
+                    "declaration uses `sorry`",
+                    "Unknown identifier `rust_primitives.hax.while_loop_return`",
+                )
+            ):
+                raise ValueError(f"unexpected hax update diagnostics: {log}")
         return "extraction_failed", log
     return "unresolved", "update extracted; still no step or history proof"
 
@@ -124,20 +132,21 @@ def check(record: Evidence, out: Path) -> None:
     status, log = update(record, out / "baseline", None)
     record.diagnostics.append(f"baseline: {status}: {log}")
     if not auditing:
-        for mutation in rotation.MUTATIONS:
-            outcome, log = update(record, out / mutation.id, mutation)
-            record.mutations.append(
-                {
-                    "id": mutation.id,
-                    "outcome": "error",
-                    "diagnostic": f"{outcome}: {log}",
-                    "clean_rerun": "not_run",
-                }
-            )
+        prepare(record, rotation.MUTATIONS)
+
+        def blocked(mutation: Mutation) -> str:
+            outcome, diagnostic = update(record, out / mutation.id, mutation)
+            if outcome != "extraction_failed":
+                raise ValueError(f"unexpected {outcome}: {diagnostic}")
+            return f"{outcome}: {diagnostic}"
+
+        reproduced = attempt(record, rotation.MUTATIONS, blocked, expected="error")
         clean, log = update(record, out / "clean", None)
         record.diagnostics.append(f"clean: {clean}: {log}")
         for entry in record.mutations:
             entry["clean_rerun"] = clean
+        if not reproduced or clean != status:
+            status = "tool_error"
     validator(record, out)
     record.diagnostics.append(
         "Unproved: update totality, ordered ID handling, acceptance in both directions, "

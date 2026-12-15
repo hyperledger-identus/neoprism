@@ -2,16 +2,13 @@
 
 import argparse
 import os
-import resource
 import subprocess
-import tempfile
-import time
 from pathlib import Path
 
 import audit
 import eligibility
 import rotation
-from campaign import Mutation, campaign, stage
+from campaign import Mutation, Survived, campaign, stage
 from eligibility import LEAN, ROOT, RULES, compile_lean, run
 from evidence import Evidence, fingerprint
 
@@ -118,6 +115,13 @@ def check(record: Evidence, out: Path, evidence: Path | None) -> None:
                 decision = actual if mutation else expected
                 witness = f'Aeneas.Std.Result.ok "{case}: {decision}"'
                 if log.splitlines().count(witness) != 1:
+                    if (
+                        mutation
+                        and f'Aeneas.Std.Result.ok "{case}: {expected}"'
+                        in log.splitlines()
+                    ):
+                        compile_lean(PROOF, work)
+                        raise Survived(f"{mutation.id} survived refinement")
                     raise audit.Gap(f"expected {witness}, got {log}")
         if mutation:
             case, actual, expected = rotation.WITNESSES[mutation.id]
@@ -130,7 +134,7 @@ def check(record: Evidence, out: Path, evidence: Path | None) -> None:
                     f"generated update: {case}: {actual}, expected {expected}; "
                     f"proof rejected: {error.stdout.splitlines()[0]}"
                 )
-            raise audit.Gap(f"{mutation.id} survived refinement")
+            raise Survived(f"{mutation.id} survived refinement")
         report = compile_lean(PROOF, out)
         audit.check_declarations(
             record,
@@ -144,11 +148,11 @@ def check(record: Evidence, out: Path, evidence: Path | None) -> None:
     if auditing:
         stage(out / "audit", rotation.FILES)
         record.diagnostics.append(prove(out / "audit", None))
+        record.status = "proven"
     else:
         campaign(record, out, rotation.FILES, rotation.MUTATIONS, prove, "proven")
     if record.identity != identity(auditing):
         raise audit.Gap("inputs changed during verification")
-    record.status = "proven"
 
 
 def main() -> int:
@@ -164,32 +168,12 @@ def main() -> int:
         target="rotation",
         tool="audit:aeneas" if args.audit else "aeneas",
     )
-    start = time.monotonic()
-    try:
-        Path("target/verification").mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(
-            dir="target/verification", prefix="rotation-aeneas.", delete=not args.keep
-        ) as directory:
-            if args.keep:
-                record.artifacts = directory
-            check(record, Path(directory), args.evidence)
-    except subprocess.CalledProcessError as error:
-        if record.status == "not_run":
-            record.status = "tool_error"
-        record.diagnostics.append(f"{error}\n{error.stdout}{error.stderr}")
-    except audit.Gap as error:
-        if record.status != "unsupported":
-            record.status = "unresolved"
-        record.diagnostics.append(str(error))
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        record.status = "tool_error"
-        record.diagnostics.append(repr(error))
-    record.measurements.update(
-        wall_seconds=time.monotonic() - start,
-        max_child_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+    return audit.run_proof(
+        record,
+        "rotation-aeneas",
+        args.keep,
+        lambda out: check(record, out, args.evidence),
     )
-    record.emit()
-    return int(record.status != "proven")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from campaign import Mutation, Survived, campaign
 from evidence import Evidence, fingerprint
 
 ROOT = Path("verification")
@@ -28,6 +29,7 @@ HARNESS = [
     ROOT / "flake.lock",
     ROOT / "tools/eligibility.py",
     ROOT / "tools/evidence.py",
+    ROOT / "tools/campaign.py",
 ]
 
 
@@ -82,17 +84,13 @@ def extract(record: Evidence, out: Path, driver: Path) -> None:
     record.status = "unresolved"
 
 
-def mutate(out: Path) -> Path:
-    for path in [DRIVER, *SOURCE]:
-        (out / path).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, out / path)
-    kernel = out / KERNEL
-    source = kernel.read_text()
-    original = "(KeyUsage::MasterKey, OperationClass::NonStorage)"
-    if source.count(original) != 1:
-        raise ValueError("master eligibility mutation does not apply uniquely")
-    kernel.write_text(source.replace(original, "(KeyUsage::MasterKey, _)"))
-    return out / DRIVER
+MASTER_ON_STORAGE = Mutation(
+    "master-on-storage",
+    KERNEL,
+    "(KeyUsage::MasterKey, OperationClass::NonStorage)",
+    "(KeyUsage::MasterKey, _)",
+    directory="mutant",
+)
 
 
 def refine(record: Evidence, out: Path, theorem: str) -> None:
@@ -110,39 +108,29 @@ def refine(record: Evidence, out: Path, theorem: str) -> None:
         aeneas=run("aeneas", "-version"),
     )
     backend = run("bash", BACKEND)
-    for name in ("baseline", "mutant", "clean"):
-        work = out / name
+
+    def prove(work: Path, mutation: Mutation | None) -> str:
         os.environ["LEAN_PATH"] = f"{out.resolve()}:{work.resolve()}:{backend}"
-        if name == "mutant":
-            mutation = {
-                "id": "master-on-storage",
-                "outcome": "error",
-                "clean_rerun": "not_run",
-            }
-            record.mutations.append(mutation)
-            extract(record, work, mutate(work))
-            try:
-                compile_lean(PROOF, work)
-            except subprocess.CalledProcessError as error:
-                log = error.stdout + error.stderr
-                if not (
-                    log.count("error:") == 1
-                    and "error: Tactic `rfl` failed" in log
-                    and "case MasterKey.Storage" in log
-                    and theorem in log
-                ):
-                    raise
-                mutation.update(outcome="detected", diagnostic=log)
-            else:
-                mutation["outcome"] = "survived"
-                raise ValueError("master-on-storage mutation survived")
-        else:
-            extract(record, work, DRIVER)
+        extract(record, work, work / DRIVER)
+        try:
             report = compile_lean(PROOF, work)
-            record.diagnostics.append(f"{name}: {report}")
-            if f"'{theorem}' depends on axioms: [propext, Quot.sound]" not in report:
-                raise ValueError(f"missing or unexpected dependencies: {theorem}")
-    record.mutations[0]["clean_rerun"] = "proven"
+        except subprocess.CalledProcessError as error:
+            log = error.stdout + error.stderr
+            if mutation and (
+                log.count("error:") == 1
+                and "error: Tactic `rfl` failed" in log
+                and "case MasterKey.Storage" in log
+                and theorem in log
+            ):
+                return log
+            raise
+        if mutation:
+            raise Survived(f"{mutation.id} survived")
+        if f"'{theorem}' depends on axioms: [propext, Quot.sound]" not in report:
+            raise ValueError(f"missing or unexpected dependencies: {theorem}")
+        return report
+
+    campaign(record, out, [DRIVER, *SOURCE], [MASTER_ON_STORAGE], prove, "proven")
 
 
 def check(record: Evidence, out: Path) -> None:
@@ -162,11 +150,10 @@ def check(record: Evidence, out: Path) -> None:
             raise ValueError(f"missing or unexpected dependencies: {name}")
     if record.tool == "aeneas":
         refine(record, out, rule["refinement"])
-        if record.status == "unsupported":
-            return
+    else:
+        record.status = "proven"
     if identity(record.tool) != record.identity:
         raise ValueError("inputs changed during verification")
-    record.status = "proven"
 
 
 def main() -> int:

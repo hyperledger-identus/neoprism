@@ -10,7 +10,7 @@ from pathlib import Path
 
 import authorization
 import eligibility
-from campaign import Mutation, campaign
+from campaign import Mutation, Survived, campaign
 from eligibility import KERNEL, LEAN, ROOT, RULES, compile_lean, run
 from evidence import Evidence, fingerprint
 
@@ -106,7 +106,7 @@ def rust(work: Path, mutation: Mutation | None) -> str:
         ):
             raise
         return log
-    raise ValueError(f"{mutation.id} survived")
+    raise Survived(f"{mutation.id} survived")
 
 
 def check(record: Evidence, out: Path) -> None:

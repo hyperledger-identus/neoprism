@@ -30,7 +30,7 @@ class RotationKani(unittest.TestCase):
             self.assertEqual(audit["tool"], "audit:kani")
             self.assertIn("audit", audit["identity"])
             self.assertIn("temporary master gap", str(audit["diagnostics"]))
-            self.assertIn("50 retained accepted", str(audit["diagnostics"]))
+            self.assertIn("49 live before replacement", str(audit["diagnostics"]))
 
             stale = json.loads(saved.read_text())
             stale["identity"]["source"] = "stale"
@@ -53,8 +53,8 @@ class RotationKani(unittest.TestCase):
         self.assertEqual(record["bounds"]["v1_limit"], 50)
         log = "\n".join(record["diagnostics"])
         self.assertIn("ROT.LIMIT", log)
-        self.assertIn("50 retained accepted", log)
-        self.assertIn("50 active but 51 retained rejected", log)
+        self.assertIn("49 live before replacement", log)
+        self.assertIn("50 live before replacement", log)
 
     def test_shared_mutations(self) -> None:
         witnesses = {
@@ -92,6 +92,33 @@ class RotationKani(unittest.TestCase):
 
 
 class RotationIntegrity(unittest.TestCase):
+    def test_accepting_51_retained_replays_the_boundary_counterexample(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path in ("verification", "tools/just-recipes", "lib/did-prism/src"):
+                shutil.copytree(path, root / path)
+            shutil.copyfile("justfile", root / "justfile")
+            kernel = root / "lib/did-prism/src/protocol/kernel/rotation.rs"
+            kernel.write_text(
+                kernel.read_text().replace(
+                    "if retained > limit {", "if retained > limit && limit != 50 {"
+                )
+            )
+            result = subprocess.run(
+                ["just", "verify::audit-rotation-kani"],
+                cwd=root,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            record = json.loads(result.stdout)
+            self.assertEqual(record["status"], "counterexample", record["diagnostics"])
+            log = "\n".join(record["diagnostics"])
+            self.assertIn("kani_concrete_playback_retained_boundary_", log)
+            self.assertIn("ROT.LIMIT retained boundary mismatch", log)
+            self.assertIn("0 passed; 1 failed", log)
+
     def test_rejects_decision_only_claim(self) -> None:
         # Leaving assertion labels, covers and catalogued names intact must not
         # let a weakened correspondence pass the independent audit command.

@@ -2,10 +2,6 @@
 
 import argparse
 import os
-import resource
-import subprocess
-import tempfile
-import time
 from pathlib import Path
 
 import audit
@@ -148,32 +144,9 @@ def main() -> int:
         target="rotation",
         tool=f"audit:{args.tool}" if args.audit else args.tool,
     )
-    start = time.monotonic()
-    try:
-        Path("target/verification").mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(
-            dir="target/verification", prefix="history.", delete=not args.keep
-        ) as directory:
-            if args.keep:
-                record.artifacts = directory
-            check(record, Path(directory), args.evidence)
-    except subprocess.CalledProcessError as error:
-        if record.status == "not_run":
-            record.status = "tool_error"
-        record.diagnostics.append(f"{error}\n{error.stdout}{error.stderr}")
-    except audit.Gap as error:
-        if record.status != "unsupported":
-            record.status = "unresolved"
-        record.diagnostics.append(str(error))
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        record.status = "tool_error"
-        record.diagnostics.append(repr(error))
-    record.measurements.update(
-        wall_seconds=time.monotonic() - start,
-        max_child_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+    return audit.run_proof(
+        record, "history", args.keep, lambda out: check(record, out, args.evidence)
     )
-    record.emit()
-    return int(record.status != "proven")
 
 
 if __name__ == "__main__":

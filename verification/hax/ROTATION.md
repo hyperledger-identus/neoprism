@@ -35,7 +35,9 @@ slots borrowed from `keys.get_mut(id)`. The hax DirectAndMut phase reports
 Despite failure, hax emits a module. Lean with warnings as errors rejects
 the `sorry` placeholders in both action branches and the unknown
 `rust_primitives.hax.while_loop_return` in the early-return loop.
-The command checks these diagnostics; it never imports this module.
+The command requires both hax codes and `DirectAndMut`. On clean inputs
+it also checks the emitted module for the Lean `sorry` and unknown loop
+identifier diagnostics; it never imports this module.
 
 A separate clean extraction under `validator/` selects just
 `rotation::rotation::validate`. Lean accepts the

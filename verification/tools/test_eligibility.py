@@ -34,6 +34,7 @@ class Eligibility(unittest.TestCase):
             ],
             stdout=subprocess.PIPE,
             text=True,
+            check=False,
         )
         self.assertNotEqual(result.returncode, 0)
         evidence = json.loads(result.stdout)
@@ -43,7 +44,7 @@ class Eligibility(unittest.TestCase):
 
     def test_refinement_detects_crossed_role_and_rechecks_clean_source(self) -> None:
         result = subprocess.run(
-            ["just", "verify::aeneas"], stdout=subprocess.PIPE, text=True
+            ["just", "verify::aeneas"], stdout=subprocess.PIPE, text=True, check=False
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         evidence = json.loads(result.stdout)

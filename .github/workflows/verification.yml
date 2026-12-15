@@ -36,6 +36,12 @@ jobs:
           status=0
           nix shell --inputs-from ./verification nixpkgs#just --command just verify::aeneas --keep \
             > "$out/evidence.json" 2> "$out/diagnostics.log" || status=$?
+          printf '%s\n' "$status" > "$out/proof-exit-code.txt"
+          audit=0
+          nix shell --inputs-from ./verification nixpkgs#just --command just verify::audit --evidence "$out/evidence.json" \
+            > "$out/audit.json" 2> "$out/audit-diagnostics.log" || audit=$?
+          printf '%s\n' "$audit" > "$out/audit-exit-code.txt"
+          if [ "$status" -eq 0 ]; then status=$audit; fi
           printf '%s\n' "$status" > "$out/exit-code.txt"
           exit "$status"
 

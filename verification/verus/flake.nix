@@ -39,7 +39,7 @@
         packages = [
           verus
           rust
-          pkgs.python3
+          (pkgs.python3.withPackages (ps: [ ps.pydantic ]))
         ];
         VERUS_USE_RUSTUP = "0";
       };

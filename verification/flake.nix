@@ -67,7 +67,7 @@
           pkgs.git
           pkgs.curl
           pkgs.jq
-          pkgs.python3
+          (pkgs.python3.withPackages (ps: [ ps.pydantic ]))
           pkgs.util-linux
         ];
         DYNAMIC_LINKER = pkgs.stdenv.cc.bintools.dynamicLinker;
@@ -78,7 +78,7 @@
       devShells.x86_64-linux.lean = pkgs.mkShellNoCC {
         packages = [
           lean
-          pkgs.python3
+          (pkgs.python3.withPackages (ps: [ ps.pydantic ]))
         ];
       };
     };
