@@ -188,6 +188,8 @@ production = [
   "protocol::OperationProcessingContext<Published>::process",
 ]
 spec = "Prism.Rotation.step"
+refinement = "Prism.Refinement.Rotation.update_refines"
+representation = "Prism.Refinement.Rotation.uniqueIds"
 obligation = "Terminate and agree on both decisions and resulting state, including rejected prefixes, under the named counting policy."
 tests = [
   "rotation::failed_batches_preserve_the_published_state_and_outgoing_authority",

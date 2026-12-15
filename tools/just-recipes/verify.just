@@ -25,6 +25,11 @@ audit *args:
     shell=aeneas; for arg in "$@"; do if [ "$arg" = --spec ]; then shell=lean; fi; done; \
     nix develop --ignore-environment --keep HOME "./verification#$shell" --command python3 -B verification/tools/audit.py "$@"
 
+# Prove one V1 retained-limit key-only update, or recheck with --audit [--evidence PATH]
+[positional-arguments]
+rotation-aeneas *args:
+    nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/rotation_aeneas.py "$@"
+
 # Exercise production authorization examples and isolated mutants without extraction
 [positional-arguments]
 authorization *args:
