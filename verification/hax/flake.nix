@@ -26,11 +26,11 @@
                   substituteInPlace rust-engine/src/backends/legacy_lean.rs \
                     --replace-fail 'docs![Self::escape(&local_id.0)]' \
                       'let id = Self::escape(&local_id.0);
-                       if id == "class" || id.starts_with("impl_FnOnce(") {
-                           docs![format!("«{id}»")]
-                       } else {
-                           docs![id]
-                       }'
+                      if id == "class" || id.starts_with("impl_FnOnce(") {
+                          docs![format!("«{id}»")]
+                      } else {
+                          docs![id]
+                      }'
                 '';
               }
             );
@@ -87,7 +87,7 @@
         pkgs.mkShell {
           packages = extra ++ [
             lean
-            pkgs.python3
+            (pkgs.python3.withPackages (ps: [ ps.pydantic ]))
           ];
           HAX_LEAN_PATH = "${backend}/hax:${backend}/qq";
           HAX_REVISION = hax.rev;

@@ -244,7 +244,7 @@ fn retained_boundary() {
             !at_cap && state.head == next && state.keys.as_slice() == expected
         }
     };
-    kani::cover!(!at_cap && agrees, "50 retained accepted");
-    kani::cover!(at_cap && agrees, "50 active but 51 retained rejected");
+    kani::cover!(!at_cap, "49 live before replacement");
+    kani::cover!(at_cap, "50 live before replacement");
     assert!(agrees, "ROT.LIMIT retained boundary mismatch");
 }

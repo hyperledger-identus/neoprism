@@ -9,15 +9,20 @@ import authorization
 
 
 class Hax(unittest.TestCase):
-    def test_authorization(self) -> None:
+    @classmethod
+    def setUpClass(cls) -> None:
         result = subprocess.run(
             ["just", "verify::authorization-hax"],
             stdout=subprocess.PIPE,
             text=True,
             check=False,
         )
-        self.assertEqual(result.returncode, 0, result.stdout)
-        record = json.loads(result.stdout)
+        if result.returncode:
+            raise AssertionError(result.stdout)
+        cls.record = json.loads(result.stdout)
+
+    def test_authorization(self) -> None:
+        record = self.record
         self.assertEqual(record["tool"], "hax")
         self.assertEqual(record["rule"], "AUTH.SIGNED")
         self.assertEqual(record["status"], "proven")
@@ -41,16 +46,9 @@ class Hax(unittest.TestCase):
 
     def test_stale_proof_is_not_audited_as_current(self) -> None:
         with tempfile.NamedTemporaryFile(mode="w") as evidence:
-            json.dump(
-                {
-                    "tool": "hax",
-                    "rule": "AUTH.SIGNED",
-                    "target": "authorization",
-                    "status": "proven",
-                    "identity": {"source": "stale"},
-                },
-                evidence,
-            )
+            stale = json.loads(json.dumps(self.record))
+            stale["identity"]["source"] = "stale"
+            json.dump(stale, evidence)
             evidence.flush()
             result = subprocess.run(
                 [

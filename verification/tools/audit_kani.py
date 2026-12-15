@@ -21,9 +21,10 @@ def check_claim(driver: Path) -> None:
 
 
 def check_evidence(path: Path, record: Evidence) -> None:
-    saved = Evidence(**json.loads(path.read_text()))
+    saved = Evidence.ingest(json.loads(path.read_bytes()))
     if saved.status != "bounded" or saved.tool != "kani":
         raise Gap(f"{path}: expected bounded Kani evidence")
+    saved.require_campaign()
     expected = {k: v for k, v in record.identity.items() if k != "audit"}
     if saved.identity != expected:
         raise Gap(f"{path}: stale Kani identity; regenerate evidence")

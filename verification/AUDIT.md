@@ -1,4 +1,4 @@
-# Auditing eligibility proofs
+# Auditing eligibility and authorization proofs
 
 Run from the repository root inside `nix develop` on x86_64-linux.
 See [verification setup](AGENTS.md) for prerequisites.
@@ -6,16 +6,18 @@ See [verification setup](AGENTS.md) for prerequisites.
 ```bash
 just verify::audit --spec
 just verify::audit
+just verify::audit --spec --rule AUTH.SIGNED
+just verify::audit --rule AUTH.SIGNED
 python verification/tools/test_audit.py
 ```
 
 The first command checks the independent Lean model without loading an
 extractor. The second also regenerates Aeneas definitions from Rust and
 checks refinement. Each prints one [Evidence](tools/evidence.py) JSON record;
-a nonzero exit means a gap. The audit covers **AUTH.ROLE only**, not all
-authorization. For example, `just verify::audit --rule AUTH.SIGNED` reports
-an unsupported audit, not eligibility credit. Audit records (`audit:lean`,
-`audit:aeneas`) are integrity checks, not additional proofs.
+a nonzero exit means a gap. The default is **AUTH.ROLE**. The next pair
+checks **AUTH.SIGNED** instead. Other rules are unsupported by this
+command. Audit records (`audit:lean`, `audit:aeneas`) are integrity checks,
+not additional proofs.
 
 To require that a saved proof result also matches current inputs, use:
 
@@ -30,8 +32,15 @@ stale or mismatched records cannot pass. The audit compares rule, target,
 tool, versions, bounds, assumptions, domain and input hashes. It always
 rebuilds the clean proof in a fresh directory, never imports cached proof
 objects or infers success from logs. It does not authenticate a historical
-run or recheck its mutation outcomes. Use `verify::aeneas` for mutations.
+run: required mutation IDs, detections, diagnostics and clean reruns must
+be present, but the audit does not rerun historical mutations. Regenerate
+them with `verify::aeneas` or `verify::authorization-aeneas`.
 The extra `identity.audit` hash covers the audit harness itself.
+
+Manual CI runs both AUTH.ROLE commands above and requires both exits to
+succeed. The artifact keeps separate evidence, diagnostics and exit codes
+in `target/verification/ci/`. Inspect `audit.json` as well as `evidence.json`:
+a proof can compile while no longer stating the required claim.
 
 ## Integrity policy
 
@@ -42,8 +51,11 @@ elaborated theorem types against separately maintained propositions
 [for the model](lean/Audit/Eligibility.lean) and
 [for refinement](lean/Audit/EligibilityRefinement.lean), without unfolding
 the functions under test. Even equivalent reformulations may require review.
-The model theorems permit no axioms. Refinement permits only Lean's
-`propext` and `Quot.sound`. Transitive dependencies on `sorryAx`, other
+For AUTH.ROLE the model theorems permit no axioms; refinement permits
+only Lean's `propext` and `Quot.sound`. The [AUTH.SIGNED model](lean/Audit/Authorization.lean)
+permits those two, and its [Aeneas refinement](lean/Audit/AuthorizationRefinement.lean)
+also permits `Classical.choice`, used by the generated monadic function.
+Transitive dependencies on `sorryAx`, other
 axioms or opaque substitutes fail the audit. The tests exercise these
 failures using isolated source edits, including proofs that still compile.
 
@@ -54,5 +66,16 @@ type can be vacuous if a predicate changes. Verify production linkage and
 the list of fingerprinted inputs after refactors. Trust still includes
 Lean, the compiler, extractor, backend and the audit code itself; changes
 to the expected propositions or allowed assumptions need explicit review.
-This does not establish translation fidelity, classification, key lookup,
-revocation handling or signature verification.
+AUTH.ROLE starts after classification. AUTH.SIGNED includes classification
+and the supplied signer's revocation flag, assuming a total signature
+predicate. Neither proves translation fidelity, key lookup, selection of
+the right state or the cryptographic verifier.
+
+## Extraction boundary
+
+`Denial` and `Conflict` are internal decision outcomes in the
+[production kernels](../lib/did-prism/src/protocol/kernel/), not public
+errors. As a narrow exception to the project's error conventions, they
+stay beside their decision code without `derive_more`, display formatting
+or external dependencies so standalone drivers extract the same Rust.
+The processor adapters map them to the existing protocol errors.

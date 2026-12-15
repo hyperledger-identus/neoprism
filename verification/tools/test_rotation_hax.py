@@ -27,6 +27,7 @@ class HaxRotation(unittest.TestCase):
         diagnostics = "\n".join(record["diagnostics"])
         for stage in ("baseline", "clean"):
             self.assertIn(f"{stage}: extraction_failed", diagnostics)
+        self.assertIn("HAX0010", diagnostics)
         self.assertIn("while_loop_return", diagnostics)
         self.assertIn("declaration uses `sorry`", diagnostics)
         self.assertIn("HAX0003", diagnostics)

@@ -104,6 +104,15 @@ class Audit(unittest.TestCase):
         self.assertIn("propext", checks)
         self.assertIn("Quot.sound", checks)
 
+    def test_a_proven_record_requires_real_mutation_evidence(self) -> None:
+        root = self.fixture()
+        record = json.loads(
+            subprocess.check_output(["just", "verify::aeneas"], text=True)
+        )
+        record["mutations"] = []
+        (root / "proof.json").write_text(json.dumps(record))
+        self.assert_gap(root, "incomplete mutation", "--evidence", "proof.json")
+
     def test_catalogue_drops_obligation(self) -> None:
         root = self.fixture()
         path = root / "verification/rules.toml"

@@ -157,6 +157,59 @@ class Suite(unittest.TestCase):
         self.assertEqual(row["status"], "tool_error")
         self.assertFalse(row["check"]["mutations"])
 
+    def test_failed_baseline_marks_all_mutations_skipped(self) -> None:
+        source = self.root / "lib/did-prism/src/protocol/kernel/authorization.rs"
+        with source.open("a") as kernel:
+            kernel.write('\ncompile_error!("broken baseline");\n')
+        record = json.loads(self.command("authorization", success=False))
+        self.assertEqual(len(record["mutations"]), 4)
+        for entry in record["mutations"]:
+            self.assertEqual(entry["outcome"], "not_run")
+            self.assertEqual(entry["clean_rerun"], "not_run")
+
+    def test_mutant_failures_are_distinct_and_do_not_skip_the_clean_rerun(self) -> None:
+        script = self.root / "verification/tools/authorization.py"
+        script.write_text(
+            script.read_text()
+            .replace('"if false {"', '"if signer.revoked && true {"')
+            .replace(
+                '"(KeyUsage::MasterKey, OperationClass::NonStorage)"',
+                '"missing needle"',
+            )
+            .replace('"(KeyUsage::VdrKey, _)"', '"invalid syntax"')
+        )
+        record = json.loads(self.command("authorization", success=False))
+        self.assertEqual(record["status"], "tool_error")
+        self.assertEqual(
+            {m["id"]: m["outcome"] for m in record["mutations"]},
+            {
+                "accept-revoked": "survived",
+                "master-on-storage": "invalid",
+                "vdr-on-method": "error",
+                "reject-master": "detected",
+            },
+        )
+        for entry in record["mutations"]:
+            self.assertTrue(entry["diagnostic"])
+            self.assertEqual(entry["clean_rerun"], "bounded")
+        self.assertIn("clean: ", str(record["diagnostics"]))
+
+    def test_empty_mutation_registry_cannot_remove_a_required_job(self) -> None:
+        script = self.root / "verification/tools/authorization.py"
+        script.write_text(
+            script.read_text().replace(
+                'if __name__ == "__main__":',
+                'MUTATIONS.clear()\nif __name__ == "__main__":',
+            )
+        )
+        row = json.loads(
+            self.command(
+                "mutations", "--json", "--only", "authorization", success=False
+            )
+        )["rows"][0]
+        self.assertEqual(row["status"], "tool_error")
+        self.assertIn("incomplete mutation", str(row["check"]["diagnostics"]))
+
     def test_partial_successful_stdout_is_not_a_certificate(self) -> None:
         # Simulate a runner omitting a required witness despite a zero exit.
         script = self.root / "verification/tools/rotation.py"
@@ -171,6 +224,28 @@ class Suite(unittest.TestCase):
         self.assertEqual(row["status"], "tool_error")
         self.assertIn("incomplete mutation", str(row["check"]["diagnostics"]))
         self.assertFalse(row["check"]["mutations"])
+
+    def test_malformed_command_evidence_is_a_printable_gap(self) -> None:
+        recipe = self.root / "tools/just-recipes/verify.just"
+        original = recipe.read_text()
+        for patch in ('{"bounds":{"examples":-1}}', '{"diagnostics":true}'):
+            with self.subTest(patch=patch):
+                recipe.write_text(
+                    original.replace(
+                        'python3 -B verification/tools/rotation.py rust "$@"',
+                        'python3 -B verification/tools/rotation.py rust "$@" | jq \'. + '
+                        + patch
+                        + "'",
+                    )
+                )
+                args = ("--only", "rotation")
+                row = json.loads(self.command("all", "--json", *args, success=False))[
+                    "rows"
+                ][0]
+                self.assertEqual(row["status"], "tool_error")
+                self.assertIn(
+                    "tool_error", self.command("report", *args, success=False)
+                )
 
     def test_mismatched_compiler_not_credited(self) -> None:
         runner = self.root / "verification/tools/authorization.py"

@@ -11,7 +11,7 @@ from pathlib import Path
 import audit
 import authorization as auth
 import eligibility
-from campaign import Mutation, campaign, stage
+from campaign import Mutation, Survived, campaign, stage
 from eligibility import run
 from evidence import Evidence, fingerprint
 
@@ -160,6 +160,13 @@ def verify(
             f"incomplete verification: {summary} {checked} {proved}\n{result.stderr}"
         )
     if failure:
+        if (
+            not result.returncode
+            and summary["success"]
+            and not failures
+            and not summary["errors"]
+        ):
+            raise Survived(f"{work.name} survived verification")
         if (
             result.returncode == 1
             and not summary["success"]

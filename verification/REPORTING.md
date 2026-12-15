@@ -44,7 +44,12 @@ not coverage: a passing audit without a current campaign cannot fill a row.
 - `counterexample` concerns the unmutated implementation. `unresolved`,
   `extraction_failed`, `unsupported`, `tool_error` and `not_run` do not
   establish defects. Mutations are separate: look for the expected witness,
-  `detected` and a successful clean rerun. Errors do not count.
+  `detected` and a successful clean rerun. A checked mutant that passes
+  is `survived`; an inapplicable edit is `invalid`; extraction, compilation
+  and unexpected tool failures are `error`. A failed baseline leaves the
+  dependent checks `not_run`. After a passing baseline, a bad mutant
+  does not suppress later mutants or the clean rerun. The required IDs
+  are [independent](tools/evidence.py) of the edits each runner stages.
 - A successful row requires a zero exit, current evidence, complete applicable
   mutations and a matching successful audit where available. A failed check
   or missing audit cannot be rescued by a previous run or generated files.

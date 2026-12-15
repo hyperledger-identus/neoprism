@@ -20,12 +20,13 @@ import json
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import authorization
 import eligibility
 from audit import Gap, catalogue
-from campaign import Mutation, campaign, stage
+from campaign import Mutation, Survived, campaign, stage
 from eligibility import ROOT, run
 from evidence import Evidence, fingerprint
 
@@ -73,16 +74,34 @@ class Counterexample(ValueError):
 
 
 def replay(work: Path, driver: Path, harness: str, assertion: str, log: str) -> str:
-    # Kani generates tests for SAT covers too, sometimes with duplicate names.
-    # Replay only the actual assertion failure, in a fresh sibling crate root.
-    (test,) = [
-        block
-        for block in log.split("```")[1::2]
-        if f'Check for `assertion`: ""{assertion}""' in block
-    ]
+    # Kani deduplicates identical traces. A cover may own the only copy of
+    # the failing input. Never credit it without the same native panic.
+    blocks = log.split("```")[1::2]
+    failures = [b for b in blocks if f'Check for `assertion`: ""{assertion}""' in b]
+    candidates = failures or [b for b in blocks if "Check for `cover`:" in b]
+    for test in candidates:
+        result = playback(work, driver, harness, test)
+        if result.returncode == 0 and not failures:
+            continue
+        source = driver.with_name("replay.rs")
+        if (
+            result.returncode == 1
+            and f"test kani_concrete_playback_{harness}_" in result.stdout
+            and f"panicked at {source}:" in result.stdout
+            and f"\n{assertion}\n" in result.stdout
+            and "test result: FAILED. 0 passed; 1 failed;" in result.stdout
+        ):
+            return test + result.stdout
+        raise ValueError(f"unexpected playback: {result.stdout}{result.stderr}")
+    raise ValueError(f"{harness}: counterexample not reproduced: {assertion}")
+
+
+def playback(
+    work: Path, driver: Path, harness: str, test: str
+) -> subprocess.CompletedProcess[str]:
     source = driver.with_name("replay.rs")
     (work / source).write_text((work / driver).read_text() + test)
-    result = subprocess.run(
+    return subprocess.run(
         [
             "kani-driver",
             "playback",
@@ -97,37 +116,27 @@ def replay(work: Path, driver: Path, harness: str, assertion: str, log: str) -> 
         text=True,
         check=False,
     )
-    if not (
-        result.returncode == 1
-        and f"test kani_concrete_playback_{harness}_" in result.stdout
-        and f"panicked at {source}:" in result.stdout
-        and f"\n{assertion}\n" in result.stdout
-        and "test result: FAILED. 0 passed; 1 failed;" in result.stdout
-    ):
-        raise ValueError(
-            f"counterexample not reproduced: {result.stdout}{result.stderr}"
-        )
-    return test + result.stdout
 
 
-def verify(
-    work: Path,
-    driver: Path,
-    harness: str,
-    unwind: int,
-    assertion: str,
-    covers: set[str],
-    mutant: bool,
-    unreachable: frozenset[tuple[str, str]] = frozenset(),
-) -> str:
+@dataclass(frozen=True, kw_only=True)
+class Search:
+    harness: str
+    unwind: int
+    assertion: str
+    covers: frozenset[str] = frozenset()
+    unreachable: frozenset[tuple[str, str]] = frozenset()
+
+
+def verify(work: Path, driver: Path, search: Search, *, mutant: bool = False) -> str:
     """Require exactly one decision assertion, every witness and all default safety checks."""
+    harness, assertion = search.harness, search.assertion
     command = [
         "kani-driver",
         "--harness",
         harness,
         "--exact",
         "--unwind",
-        str(unwind),
+        str(search.unwind),
         "--solver",
         "cadical",
         "-Z",
@@ -166,7 +175,7 @@ def verify(
         or metadata["attributes"] != {"kind": "Proof", "should_panic": False}
         or outcome["harness_id"] != harness
         or outcome["status"] != status
-        or sorted(witnesses) != sorted(covers)
+        or sorted(witnesses) != sorted(search.covers)
         or len(decisions) != 1
     ):
         raise ValueError(f"unexpected obligations for {harness}: {log}")
@@ -179,7 +188,7 @@ def verify(
             check["category"] == "assertion"
             and check["status"] == "Unreachable"
             and check != decisions[0]
-            and site in unreachable
+            and site in search.unreachable
         ):
             unreachable_checks.append(site)
             continue
@@ -192,7 +201,7 @@ def verify(
             raise Counterexample(diagnostic)
         return diagnostic
     if mutant:
-        raise Gap(f"{work.name} survived")
+        raise Survived(f"{work.name} survived")
     summary = result.stdout.split("SUMMARY:")[-1].split("Concrete playback unit test")[
         0
     ]
@@ -235,16 +244,15 @@ def check(record: Evidence, out: Path, evidence: Path | None) -> None:
         "cbmc": run("cbmc", "--version"),
     }
 
+    search = Search(
+        harness="signed_decision",
+        unwind=record.bounds["unwind"],
+        assertion=ASSERTION,
+        covers=frozenset(COVERS),
+    )
+
     def decision(work: Path, mutation: Mutation | None) -> str:
-        return verify(
-            work,
-            DRIVER,
-            "signed_decision",
-            record.bounds["unwind"],
-            ASSERTION,
-            COVERS,
-            mutation is not None,
-        )
+        return verify(work, DRIVER, search, mutant=mutation is not None)
 
     if audit:
         from audit_kani import check_claim, check_evidence
@@ -255,11 +263,11 @@ def check(record: Evidence, out: Path, evidence: Path | None) -> None:
         work = out / "baseline"
         stage(work, FILES)
         record.diagnostics.append(decision(work, None))
+        record.status = "bounded"
     else:
         campaign(record, out, FILES, authorization.MUTATIONS, decision, "bounded")
     if identity(audit) != record.identity:
         raise ValueError("inputs changed during verification")
-    record.status = "bounded"
 
 
 def main() -> int:

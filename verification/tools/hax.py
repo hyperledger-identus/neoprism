@@ -2,16 +2,13 @@
 
 import argparse
 import os
-import resource
 import subprocess
-import tempfile
-import time
 from pathlib import Path
 
 import audit
 import authorization as auth
 import eligibility
-from campaign import Mutation, campaign, stage
+from campaign import Mutation, Survived, campaign, stage
 from eligibility import LEAN, ROOT, RULES, compile_lean, run
 from evidence import Evidence, fingerprint
 
@@ -110,7 +107,7 @@ def check(record: Evidence, out: Path, evidence: Path | None) -> None:
                 return log
             raise
         if mutation:
-            raise audit.Gap(f"{mutation.id} survived")
+            raise Survived(f"{mutation.id} survived")
         audit.check_declarations(
             record,
             out,
@@ -148,32 +145,9 @@ def main() -> int:
         target="authorization",
         tool="audit:hax" if args.audit else "hax",
     )
-    start = time.monotonic()
-    try:
-        Path("target/verification").mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(
-            dir="target/verification", prefix="hax.", delete=not args.keep
-        ) as directory:
-            if args.keep:
-                record.artifacts = directory
-            check(record, Path(directory), args.evidence)
-    except subprocess.CalledProcessError as error:
-        if record.status == "not_run":
-            record.status = "tool_error"
-        record.diagnostics.append(f"{error}\n{error.stdout}{error.stderr}")
-    except audit.Gap as error:
-        if record.status != "unsupported":
-            record.status = "unresolved"
-        record.diagnostics.append(str(error))
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        record.status = "tool_error"
-        record.diagnostics.append(repr(error))
-    record.measurements.update(
-        wall_seconds=time.monotonic() - start,
-        max_child_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+    return audit.run_proof(
+        record, "hax", args.keep, lambda out: check(record, out, args.evidence)
     )
-    record.emit()
-    return int(record.status != "proven")
 
 
 if __name__ == "__main__":

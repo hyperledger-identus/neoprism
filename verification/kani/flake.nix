@@ -39,7 +39,7 @@
         packages = [
           rust
           kani
-          pkgs.python3
+          (pkgs.python3.withPackages (ps: [ ps.pydantic ]))
         ];
       };
     };

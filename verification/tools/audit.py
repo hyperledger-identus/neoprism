@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 import authorization
@@ -58,16 +59,15 @@ def catalogue(record: Evidence) -> dict:
 
 
 def check_evidence(path: Path, record: Evidence, tool: str) -> None:
-    prior = Evidence(**json.loads(path.read_text()))
+    prior = Evidence.ingest(json.loads(path.read_bytes()))
     if (prior.rule, prior.target, prior.tool) != (record.rule, record.target, tool):
         raise Gap(f"{path}: expected {record.rule}/{record.target}/{tool}")
     if prior.status != "proven":
         if prior.status == "unsupported":
             record.status = "unsupported"
         raise Gap(f"{path}: {tool} status {prior.status}, expected proven")
+    prior.require_campaign()
     expected = {k: v for k, v in record.identity.items() if k != "audit"}
-    if not isinstance(prior.identity, dict):
-        raise Gap(f"{path}: invalid identity")
     if prior.identity != expected:
         changed = [
             key for key, digest in expected.items() if prior.identity.get(key) != digest
@@ -144,33 +144,21 @@ TARGETS = {"AUTH.ROLE": "eligibility", "AUTH.SIGNED": "authorization"}
 AUDITS = {(rule, tool): audit_lean for rule in MODELS for tool in ("lean", "aeneas")}
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rule", default="AUTH.ROLE")
-    parser.add_argument("--spec", action="store_true")
-    parser.add_argument(
-        "--evidence", type=Path, help="also require a matching proof record (JSON)"
-    )
-    args = parser.parse_args()
-    tool = "lean" if args.spec else "aeneas"
-    record = Evidence(
-        rule=args.rule, target=TARGETS.get(args.rule, "unknown"), tool=f"audit:{tool}"
-    )
+def run_proof(
+    record: Evidence, prefix: str, keep: bool, check: Callable[[Path], None]
+) -> int:
+    """Run a Lean check with fresh artifacts and one fail-closed evidence record."""
     start = time.monotonic()
     try:
-        audit = AUDITS.get((record.rule, tool))
-        if audit is None:
-            record.status = "unsupported"
-            raise Gap(
-                f"no audit for {record.rule}/{tool}; not covered by the Lean audit"
-            )
         Path("target/verification").mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            dir="target/verification", prefix="audit."
+            dir="target/verification", prefix=prefix + ".", delete=not keep
         ) as directory:
-            audit(record, Path(directory), tool, args.evidence)
+            if keep:
+                record.artifacts = directory
+            check(Path(directory))
     except subprocess.CalledProcessError as error:
-        if record.status == "not_run":
+        if record.status not in ("unresolved", "extraction_failed"):
             record.status = "tool_error"
         record.diagnostics.append(f"{error}\n{error.stdout}{error.stderr}")
     except Gap as error:
@@ -183,6 +171,31 @@ def main() -> int:
     record.measurements["wall_seconds"] = time.monotonic() - start
     record.emit()
     return int(record.status != "proven")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rule", default="AUTH.ROLE")
+    parser.add_argument("--spec", action="store_true")
+    parser.add_argument(
+        "--evidence", type=Path, help="also require a matching proof record (JSON)"
+    )
+    args = parser.parse_args()
+    tool = "lean" if args.spec else "aeneas"
+    record = Evidence(
+        rule=args.rule, target=TARGETS.get(args.rule, "unknown"), tool=f"audit:{tool}"
+    )
+
+    def check(out: Path) -> None:
+        audit = AUDITS.get((record.rule, tool))
+        if audit is None:
+            record.status = "unsupported"
+            raise Gap(
+                f"no audit for {record.rule}/{tool}; not covered by the Lean audit"
+            )
+        audit(record, out, tool, args.evidence)
+
+    return run_proof(record, "audit", False, check)
 
 
 if __name__ == "__main__":

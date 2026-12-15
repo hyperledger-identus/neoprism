@@ -7,9 +7,9 @@ import platform
 import subprocess
 import sys
 import tempfile
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import get_args
 
 import audit
 import authorization
@@ -23,7 +23,7 @@ import rotation_hax
 import rotation_kani
 import rotation_verus
 import verus
-from evidence import Evidence, Status, fingerprint
+from evidence import Evidence, Status, fingerprint, required_mutations
 
 CACHE = Path("target/verification/results")
 SUCCESS = ("bounded", "proven")
@@ -38,6 +38,96 @@ BACKENDS = {
 }
 
 
+def production_rust(record: Evidence) -> None:
+    if record.versions["rustc"] != eligibility.run("rustc", "--version"):
+        raise ValueError("mismatched production rustc")
+
+
+def native_replays(record: Evidence) -> None:
+    for entry in record.mutations:
+        name, assertion = "signed_decision", kani.ASSERTION
+        if record.rule == rotation.RULE:
+            name = rotation.WITNESSES[entry["id"]][0]
+            assertion = "ROT.ATOMIC replacement mismatch"
+        markers = (f"kani_concrete_playback_{name}_", assertion, "0 passed; 1 failed")
+        if not all(marker in entry["diagnostic"] for marker in markers):
+            raise ValueError(f"missing native replay: {entry['id']}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Policy:
+    scope: str
+    versions: tuple[str, ...]
+    claim: Status | None = "proven"
+    audit: tuple[str, ...] = ("{name}", "--audit")
+    validate: Callable[[Evidence], None] | None = None
+
+
+REFINEMENT = "Generated kernel refinement to independent Lean; no adapters or histories"
+POLICIES = {
+    "rust": Policy(
+        scope="Production Rust selected examples only",
+        versions=("rustc",),
+        claim="bounded",
+        audit=(),
+        validate=production_rust,
+    ),
+    "lean": Policy(
+        scope="Independent protocol theorem; no Rust linkage",
+        versions=("lean",),
+        audit=("audit", "--rule", "{rule}", "--spec"),
+    ),
+    "aeneas": Policy(
+        scope=REFINEMENT,
+        versions=("rustc", "charon", "aeneas", "lean"),
+        audit=("audit", "--rule", "{rule}"),
+    ),
+    "hax": Policy(
+        scope=REFINEMENT,
+        versions=("rustc", "hax", "hax_revision", "lean", "cargo"),
+    ),
+    "verus": Policy(
+        scope="Production contract; manual Lean mapping",
+        versions=("rustc", "verus", "z3"),
+    ),
+    "kani": Policy(
+        scope="Bounded production assertions; manual Lean mapping, no history proof",
+        versions=("rustc", "kani", "cbmc"),
+        claim="bounded",
+        audit=("audit-kani",),
+        validate=native_replays,
+    ),
+}
+
+# A small number of targets diverge from their backend's default claim or recipe.
+INLINE_AUDIT = ("{name}", "--audit")
+OVERRIDES = {
+    "rotation-spec": replace(
+        POLICIES["lean"],
+        scope="Independent Lean selected examples only",
+        claim="bounded",
+        audit=(),
+    ),
+    "history-spec": replace(POLICIES["lean"], audit=INLINE_AUDIT),
+    "history-aeneas": replace(
+        POLICIES["aeneas"],
+        audit=INLINE_AUDIT,
+        scope="Arbitrary finite histories of generated kernel calls; retained policy, not resolver replay",
+    ),
+    "rotation-aeneas": replace(POLICIES["aeneas"], audit=INLINE_AUDIT),
+    "rotation-hax": replace(
+        POLICIES["hax"],
+        claim=None,
+        scope="Attempted update; validator only is separate, no batch or history claim",
+    ),
+    "rotation-verus": replace(
+        POLICIES["verus"],
+        scope=POLICIES["verus"].scope + "; retained step and history invariant",
+    ),
+    "rotation-kani": replace(POLICIES["kani"], audit=("audit-rotation-kani",)),
+}
+
+
 @dataclass(frozen=True)
 class Job:
     name: str
@@ -46,48 +136,20 @@ class Job:
     tool: str
 
     @property
-    def examples(self) -> bool:
-        return self.tool == "rust" or self.name == "rotation-spec"
+    def policy(self) -> Policy:
+        return OVERRIDES.get(self.name, POLICIES[self.tool])
 
     @property
-    def scope(self) -> str:
-        if self.examples:
-            subject = "Independent Lean" if self.tool == "lean" else "Production Rust"
-            return subject + " selected examples only"
-        if self.tool == "lean":
-            return "Independent protocol theorem; no Rust linkage"
-        if self.rule == "ROT.HISTORY":
-            return "Arbitrary finite histories of generated kernel calls; retained policy, not resolver replay"
-        if self.name == "rotation-hax":
-            return "Attempted update; validator only is separate, no batch or history claim"
-        if self.tool == "verus":
-            return "Production contract; manual Lean mapping" + (
-                "; retained step and history invariant"
-                if self.target == "rotation"
-                else ""
-            )
-        if self.tool == "kani":
-            return (
-                "Bounded production assertions; manual Lean mapping, no history proof"
-            )
-        return (
-            "Generated kernel refinement to independent Lean; no adapters or histories"
-        )
+    def examples(self) -> bool:
+        return not self.policy.audit
 
     def command(self, auditing: bool) -> list[str]:
-        if not auditing:
-            return ["just", "verify::" + self.name]
-        if self.rule in audit.MODELS and self.tool in ("lean", "aeneas"):
-            args = ["--spec"] if self.tool == "lean" else []
-            return ["just", "verify::audit", "--rule", self.rule, *args]
-        if self.tool == "kani":
-            alias = (
-                "audit-kani"
-                if self.target == "authorization"
-                else "audit-rotation-kani"
-            )
-            return ["just", "verify::" + alias]
-        return ["just", "verify::" + self.name, "--audit"]
+        recipe, *args = self.policy.audit if auditing else (self.name,)
+        return [
+            "just",
+            "verify::" + recipe.format(name=self.name),
+            *(arg.format(rule=self.rule) for arg in args),
+        ]
 
     def identity(self, auditing: bool) -> dict[str, str]:
         if self.name in BACKENDS:
@@ -98,14 +160,6 @@ class Job:
             return audit.identity(self.tool, self.rule)
         model = rotation if self.rule == rotation.RULE else audit.MODELS[self.rule][0]
         return model.identity(self.tool)
-
-    def mutations(self) -> list[str]:
-        if self.tool == "lean" or self.rule == "ROT.HISTORY":
-            return []
-        if self.rule == "AUTH.ROLE":
-            return ["master-on-storage"]
-        model = authorization if self.rule == "AUTH.SIGNED" else rotation
-        return [m.id for m in model.MUTATIONS]
 
 
 JOBS = [
@@ -193,58 +247,21 @@ def validate(job: Job, auditing: bool, record: Evidence, exit_code: int) -> None
     tool = "audit:" + job.tool if auditing else job.tool
     if (record.rule, record.target, record.tool) != (job.rule, job.target, tool):
         raise ValueError("unexpected command identity")
-    if record.status not in get_args(Status) or (record.status in SUCCESS) != (
-        exit_code == 0
-    ):
+    if type(exit_code) is not int or (record.status in SUCCESS) != (exit_code == 0):
         raise ValueError(f"exit {exit_code} inconsistent with {record.status}")
     if record.status not in SUCCESS:
         return
-    bounded = job.examples or job.tool == "kani"
-    if (
-        record.status != ("bounded" if bounded else "proven")
-        or job.name == "rotation-hax"
-    ):
+    policy = job.policy
+    if record.status != policy.claim:
         raise ValueError("unsupported claim")
-    required = {
-        "rust": ("rustc",),
-        "lean": ("lean",),
-        "aeneas": ("rustc", "charon", "aeneas", "lean"),
-        "hax": ("rustc", "hax", "hax_revision", "lean", "cargo"),
-        "verus": ("rustc", "verus", "z3"),
-        "kani": ("rustc", "kani", "cbmc"),
-    }
-    if not all(record.versions[key] for key in required[job.tool]):
+    if not all(record.versions[key] for key in policy.versions):
         raise ValueError("missing toolchain version")
-    if job.tool == "rust" and record.versions["rustc"] != eligibility.run(
-        "rustc", "--version"
-    ):
-        raise ValueError("mismatched production rustc")
-    if not (record.assumptions and record.diagnostics and record.domain):
-        raise ValueError("incomplete evidence")
+    bounded = policy.claim == "bounded"
     if (bounded and not record.bounds) or (not bounded and record.bounds is not None):
         raise ValueError("unexpected bounds")
-    expected = [] if auditing else job.mutations()
-    if sorted(m["id"] for m in record.mutations) != sorted(expected):
-        raise ValueError("incomplete mutation campaign")
-    for entry in record.mutations:
-        if (
-            entry["outcome"] != "detected"
-            or not entry["diagnostic"]
-            or entry["clean_rerun"] != record.status
-        ):
-            raise ValueError(f"invalid detection: {entry['id']}")
-        if job.tool == "kani":
-            name, assertion = ("signed_decision", kani.ASSERTION)
-            if job.rule == rotation.RULE:
-                name = rotation.WITNESSES[entry["id"]][0]
-                assertion = "ROT.ATOMIC replacement mismatch"
-            markers = (
-                f"kani_concrete_playback_{name}_",
-                assertion,
-                "0 passed; 1 failed",
-            )
-            if not all(marker in entry["diagnostic"] for marker in markers):
-                raise ValueError(f"missing native replay: {entry['id']}")
+    record.require_campaign()
+    if policy.validate:
+        policy.validate(record)
 
 
 def checksum(data: dict) -> str:
@@ -256,7 +273,7 @@ def execute(job: Job, auditing: bool, identity: dict) -> tuple[Evidence, int]:
     print(" ".join(command), file=sys.stderr)
     process = subprocess.run(command, text=True, capture_output=True, check=False)
     try:
-        record = Evidence(**json.loads(process.stdout))
+        record = Evidence.ingest(json.loads(process.stdout))
         validate(job, auditing, record, process.returncode)
         if record.identity != identity or job.identity(auditing) != identity:
             raise ValueError("inputs changed during verification")
@@ -292,7 +309,7 @@ def result(
             if saved["inputs"] != inputs:
                 gap.diagnostics.append("stale inputs; rerun verification")
             else:
-                record = Evidence(**saved["evidence"])
+                record = Evidence.ingest(saved["evidence"])
                 validate(job, auditing, record, saved["exit_code"])
                 if record.status in SUCCESS and record.identity != inputs["identity"]:
                     raise ValueError("mismatched evidence identity")
@@ -321,7 +338,7 @@ def result(
         else:
             for key, value in repeat.measurements.items():
                 record.measurements["incremental_" + key] = value
-    saved = {"inputs": inputs, "exit_code": code, "evidence": asdict(record)}
+    saved = {"inputs": inputs, "exit_code": code, "evidence": record.model_dump()}
     saved["checksum"] = checksum(saved)
     with tempfile.NamedTemporaryFile(dir=CACHE, delete=False, mode="w") as output:
         json.dump(saved, output)
@@ -409,7 +426,7 @@ def main() -> int:
         for job in JOBS
         if (not args.only or job.name in args.only)
         and (args.action != "audit" or not job.examples)
-        and (args.action != "mutations" or job.mutations())
+        and (args.action != "mutations" or required_mutations(job.rule, job.tool))
     ]
     if not jobs:
         parser.error("no applicable checks")
@@ -430,11 +447,11 @@ def main() -> int:
         rows.append(
             dict(
                 vars(job),
-                scope=job.scope,
+                scope=job.policy.scope,
                 lines=lines(job),
                 status=coverage(check, review),
-                check=asdict(check),
-                audit=asdict(review) if review else None,
+                check=check.model_dump(),
+                audit=review.model_dump() if review else None,
             )
         )
     boundaries = [

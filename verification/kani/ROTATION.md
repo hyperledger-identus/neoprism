@@ -47,7 +47,8 @@ another reaches a failing third action after a valid replacement prefix.
 `retained_boundary` is a separate **family**, not arbitrary 51-slot states:
 49 or 50 live records including one master, fixed existing payloads, remove
 that master and add a fresh one with symbolic payload, time and proposed
-head. Require the complete successful result at 50 retained, and
+head. Cover the two input sizes independently of the assertion. Require
+the complete successful result at 50 retained, and
 `TooMany(51)` at 51. In the latter case **ROT.LIMIT disagrees**: the method
 allows 50 active keys but V1 counts the revoked record too. This is not
 method refinement and not a Kani failure.
@@ -71,7 +72,8 @@ correspondence; this is not a machine-checked Rust–Lean link.
 `audit-rotation-kani` regenerates fresh clean checks. The optional saved
 record must match the current rule, target, versions, identity, bounds,
 assumptions and domain and be `bounded`. This does not authenticate saved
-logs or validate historical mutations. Review the driver, assumptions,
+logs or replay historical mutations; required detections and clean reruns
+must be recorded. Review the driver, assumptions,
 claims, production imports, witness mapping and backend flags before
 changing [the audit pin](../tools/audit_rotation_kani.py): native JSON
 reports assertion labels but not terms. The production file is fingerprinted
@@ -93,6 +95,9 @@ of replacement. Mutation detection is not credited to the broader searches.
 
 Inspect `kani.log` and `results.json` per harness in the retained directory.
 Each mutation diagnostic also contains the generated native test and output.
+Kani can deduplicate a failing input against a cover. If the assertion has
+no separate test, the runner tries the cover inputs and still requires
+the exact assertion panic in native playback.
 For example, expect one failing test, `ROT.ATOMIC replacement mismatch`
 and exit 1:
 
