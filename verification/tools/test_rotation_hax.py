@@ -54,7 +54,10 @@ class HaxRotation(unittest.TestCase):
         diagnostics = "\n".join(record["diagnostics"])
         self.assertIn("HAX0003", diagnostics)
         self.assertIn("Prism.HaxValidation.validate_refines", diagnostics)
-        self.assertIn("opaque dependency String.Internal.append", diagnostics)
+        self.assertIn("checked Prism.HaxValidation.validate_refines;", diagnostics)
+        self.assertNotIn(
+            "checked Prism.Refinement.Rotation.update_refines;", diagnostics
+        )
         self.assertNotIn("sorryAx", diagnostics)
 
 

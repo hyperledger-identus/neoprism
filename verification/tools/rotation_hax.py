@@ -79,19 +79,13 @@ def validator(record: Evidence, out: Path) -> None:
         f"{out.resolve()}:{work.resolve()}:{os.environ['HAX_LEAN_PATH']}"
     )
     record.diagnostics.append("validator only: " + compile_lean(PROOF, out))
-    try:
-        audit.check_declarations(
-            record,
-            out,
-            PROOF_AUDIT,
-            "rotation.rotation.validate",
-            ["Prism.HaxValidation.validate_refines"],
-        )
-    except subprocess.CalledProcessError as error:
-        log = diagnostic(error)
-        if "opaque dependency" not in log:
-            raise
-        record.diagnostics.append("validator audit rejected: " + log)
+    audit.check_declarations(
+        record,
+        out,
+        PROOF_AUDIT,
+        "rotation.rotation.validate",
+        ["Prism.HaxValidation.validate_refines"],
+    )
 
 
 def check(record: Evidence, out: Path) -> None:
@@ -105,6 +99,7 @@ def check(record: Evidence, out: Path) -> None:
     record.assumptions = [
         *rule["assumptions"],
         "Lean kernel, Rust compiler, hax THIR, patched legacy-lean printer and hax library models (64-bit usize).",
+        "Validator only: reviewed Lean String.Internal.append from Init.Data.String.Bootstrap (panic formatting).",
     ]
     record.diagnostics.append(
         "ROT.LIMIT: replacing the only master among 50 live keys leaves 50 active "

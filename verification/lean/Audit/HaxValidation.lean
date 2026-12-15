@@ -13,6 +13,11 @@ def refines : Prop :=
 
 run_cmd do
   Audit.checkDefinition `rotation.rotation.validate `rotation
-  Audit.checkTheorem `Prism.HaxValidation.validate_refines ``refines #[``propext, ``Classical.choice, ``Quot.sound]
+  unless (← Lean.findModuleOf? `Prism.Rotation.valid) == some `Prism.Spec.Rotation do
+    throwError "expected independent Prism.Rotation.valid"
+  -- Same reviewed Lean runtime primitive as the Aeneas rotation audit.
+  -- Omega's indexed access pulls in panic-message formatting.
+  Audit.checkTheorem `Prism.HaxValidation.validate_refines ``refines
+    #[``propext, ``Classical.choice, ``Quot.sound] #[(`String.Internal.append, `Init.Data.String.Bootstrap)]
 
 end Audit.HaxValidation
