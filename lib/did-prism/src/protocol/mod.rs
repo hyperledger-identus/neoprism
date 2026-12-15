@@ -23,6 +23,8 @@ mod authorization;
 pub mod error;
 mod kernel;
 pub mod resolver;
+#[path = "kernel/rotation.rs"]
+mod rotation;
 mod v1;
 
 #[derive(Debug, Clone)]
