@@ -28,7 +28,7 @@ def refines : Prop :=
 
 /-- Pinned Lean runtime primitives and four scalar wrappers, not any
     protocol declarations. Identify hygienic names by their direct user. -/
-private def primitives : Lean.Elab.Command.CommandElabM (Array (Lean.Name × Lean.Name)) := do
+def primitives : Lean.Elab.Command.CommandElabM (Array (Lean.Name × Lean.Name)) := do
   let mut allowed := #[(`String.Internal.append, `Init.Data.String.Bootstrap),
     (`System.Platform.getNumBits, `Init.Prelude), (`Lean.opaqueId, `Init.Core)]
   for scalar in [`Aeneas.Std.Usize.max, `Aeneas.Std.Usize.numBits, `Aeneas.Std.U32.numBits,

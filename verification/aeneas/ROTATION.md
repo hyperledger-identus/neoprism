@@ -24,7 +24,8 @@ record; it does not authenticate a prior run or recheck its mutations.
 [Prism.Rotation.step](../lean/Prism/Spec/Rotation.lean) **under the retained
 profile only**. The domain is all representable input slices with in-range
 actions, not just valid rotations. No fixed action, slot, key or history
-test bound is used. The theorem covers one batch, not repeated updates.
+test bound is used. The theorem covers one batch; see the separate
+[history proof](../HISTORY.md) for repeated calls under stable slot naming.
 
 The input relation equates the head names and permits any permutation of
 the decoded vector. Injective slot names distinguish logical IDs, not
@@ -67,8 +68,8 @@ These probes rely on Lean execution and are not imported by the proof.
 The [auditor](../lean/Audit/RotationRefinement.lean) checks the generated
 function's origin and the theorem types separately from the proof. It
 permits only `propext`, `Quot.sound` and, for the update, `Classical.choice`.
-The common opaque-dependency ban remains the default. Only for this update
-there are reviewed dependencies from pinned libraries: Lean platform word
+The common opaque-dependency ban remains the default. This update and its
+history lift use reviewed dependencies from pinned libraries: Lean platform word
 size, string append in list panic diagnostics, `Lean.opaqueId` in arithmetic
 proofs and Aeneas scalar wrappers for Usize max/width, U32 width and
 UScalar max_def. Approval binds declaration and module, still traverses

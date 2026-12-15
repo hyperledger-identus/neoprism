@@ -18,6 +18,13 @@ private partial def checkTransparent (name : Name) (reviewed : Array (Name × Na
     seen ← checkTransparent dep reviewed seen
   return seen
 
+/-- Check a required link even through compiler-generated recursors. -/
+def requireDependencies (name : Name) (required : Array Name) (reviewed : Array (Name × Name) := #[]) :
+    Elab.Command.CommandElabM Unit := do
+  let deps ← checkTransparent name reviewed
+  for dep in required do
+    unless deps.contains dep do throwError "{name}: missing dependency {dep}"
+
 def checkDefinition (name origin : Name) : Elab.Command.CommandElabM Unit := do
   let .defnInfo _ ← getConstInfo name
     | throwError "{name}: expected a transparent definition"

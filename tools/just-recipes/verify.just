@@ -45,6 +45,16 @@ authorization-spec *args:
 authorization-aeneas *args:
     nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/authorization.py aeneas "$@"
 
+# Prove independent finite rotation histories for both counting policies
+[positional-arguments]
+history-spec *args:
+    nix develop --ignore-environment --keep HOME ./verification#lean --command python3 -B verification/tools/history.py lean "$@"
+
+# Lift generated V1 kernel calls to arbitrary finite retained-limit histories
+[positional-arguments]
+history-aeneas *args:
+    nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/history.py aeneas "$@"
+
 # Run the V1 key-only production kernel and four isolated mutants without extraction
 [positional-arguments]
 rotation *args:
