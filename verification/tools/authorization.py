@@ -99,7 +99,9 @@ def rust(work: Path, mutation: Mutation | None) -> str:
     raise ValueError(f"{mutation.id} survived")
 
 
-def mutant_failure(log: str, mutation: Mutation, theorem: str) -> bool:
+def mutant_failure(
+    log: str, mutation: Mutation, theorem: str, *, some: str = "some"
+) -> bool:
     method = ["CreateDid", "UpdateDid", "DeactivateDid", "ProtocolVersionUpdate"]
     storage = ["CreateStorage", "UpdateStorage", "DeactivateStorage"]
     changes = {
@@ -109,7 +111,7 @@ def mutant_failure(log: str, mutation: Mutation, theorem: str) -> bool:
         "reject-master": [("false.MasterKey", method)],
     }
     expected = [
-        f"some.some.{signer}.{kind}.true"
+        f"{some}.{some}.{signer}.{kind}.true"
         for signer, kinds in changes[mutation.id]
         for kind in kinds
     ]
