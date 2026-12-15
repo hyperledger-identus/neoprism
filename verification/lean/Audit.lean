@@ -24,8 +24,8 @@ def checkDefinition (name origin : Name) : Elab.Command.CommandElabM Unit := do
 
 def checkTheorem (name expected : Name) (approved : Array Name := #[]) : Elab.Command.CommandElabM Unit := do
   let info ← getConstInfo name
-  unless info.isTheorem do
-    throwError "{name}: expected a theorem"
+  let .thmInfo _ := info
+    | throwError "{name}: expected a theorem"
   let .defnInfo claim ← getConstInfo expected
     | throwError "{expected}: expected a proposition definition"
   -- Compare elaborated expressions without unfolding away the functions under test.

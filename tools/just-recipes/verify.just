@@ -64,3 +64,8 @@ authorization-kani *args:
 [positional-arguments]
 audit-kani *args:
     nix develop --ignore-environment --keep HOME ./verification/kani --command python3 -B verification/tools/kani.py --audit "$@"
+
+# Regenerate AUTH.SIGNED via hax's independent legacy-lean backend
+[positional-arguments]
+authorization-hax *args:
+    nix develop --ignore-environment --keep HOME ./verification/hax --command python3 -B verification/tools/hax.py "$@"
