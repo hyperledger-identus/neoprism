@@ -1,0 +1,11 @@
+# Staged with the shared V1 key-only translation root.
+[workspace]
+
+[package]
+name    = "rotation"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../../rotation.rs"
