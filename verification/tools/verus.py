@@ -5,6 +5,7 @@ import json
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import audit
@@ -64,7 +65,11 @@ def describe(record: Evidence) -> None:
         "Callback and implicit drops terminate normally. No local external bodies or admissions.",
         "Manual mapping to Prism.authorized; no machine-checked correspondence to Lean.",
     ]
-    record.versions = {
+    record.versions = versions()
+
+
+def versions() -> dict[str, str]:
+    return {
         "rustc": run("rustc", "--version"),
         "verus": json.loads(run("verus", "--version", "--output-json"))["verus"][
             "version"
@@ -108,7 +113,15 @@ OBLIGATIONS = {
 }
 
 
-def verify(work: Path, driver: Path, obligations: set[str], failure: str | None) -> str:
+def verify(
+    work: Path,
+    driver: Path,
+    obligations: set[str],
+    failure: str | None,
+    *,
+    proofs: frozenset[str] = frozenset(),
+    expected_error: str = "postcondition not satisfied",
+) -> str:
     """Require actual SMT queries, not just declarations in Verus's func-details."""
     result = subprocess.run(
         [
@@ -135,14 +148,16 @@ def verify(work: Path, driver: Path, obligations: set[str], failure: str | None)
     queries = [f for module in runs for f in module["function-breakdown"]]
     # The pinned Verus release spells this field "mode:" (including colon).
     checked = {f["function"] for f in queries if f["mode:"] == "exec"}
+    proved = {f["function"] for f in queries if f["mode:"] == "proof"}
     failures = [f["function"] for f in queries if not f["success"]]
     if not (
         summary["is-verifying-entire-crate"]
         and not summary["encountered-vir-error"]
         and obligations <= checked
+        and proofs <= proved
     ):
         raise audit.Gap(
-            f"incomplete verification: {summary} {checked}\n{result.stderr}"
+            f"incomplete verification: {summary} {checked} {proved}\n{result.stderr}"
         )
     if failure:
         if (
@@ -150,15 +165,15 @@ def verify(work: Path, driver: Path, obligations: set[str], failure: str | None)
             and not summary["success"]
             and summary["errors"] == 1
             and failures == [failure]
-            and result.stderr.count("error: postcondition not satisfied") == 1
+            and result.stderr.count(f"error: {expected_error}") == 1
         ):
             return f"{failure}: {result.stderr}"
         raise audit.Gap(
-            f"expected only a postcondition failure in {failure}: {summary}\n{result.stderr}"
+            f"expected only '{expected_error}' in {failure}: {summary}\n{result.stderr}"
         )
     if result.returncode or not summary["success"] or failures or summary["errors"]:
         raise audit.Gap(f"verification failed: {summary}\n{result.stderr}")
-    return f"verified: {sorted(obligations)}"
+    return f"verified: {sorted(obligations | proofs)}"
 
 
 def check(work: Path, mutation: Mutation | None) -> str:
@@ -175,16 +190,19 @@ def check(work: Path, mutation: Mutation | None) -> str:
     return verify(work, auth.DRIVER, OBLIGATIONS, failure) + "\n" + cases
 
 
-def audit_authorization(record: Evidence, work: Path, evidence: Path | None) -> None:
-    if evidence:
-        audit.check_evidence(evidence, record, "verus")
-    stage(work, FILES)
-    record.diagnostics.append(check(work, None))
-    record.status = "proven"
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+def command(
+    *,
+    rule: str,
+    target: str,
+    files: list[Path],
+    mutations: list[Mutation],
+    describe: Callable[[Evidence], None],
+    identity: Callable[[bool], dict[str, str]],
+    check: Callable[[Path, Mutation | None], str],
+) -> int:
+    parser = argparse.ArgumentParser(
+        description=f"Check {rule} on staged production Rust with Verus."
+    )
     parser.add_argument("--keep", action="store_true")
     parser.add_argument(
         "--audit", action="store_true", help="regenerate and check clean proof only"
@@ -198,8 +216,8 @@ def main() -> int:
     if args.evidence and not args.audit:
         parser.error("--evidence requires --audit")
     record = Evidence(
-        rule="AUTH.SIGNED",
-        target="authorization",
+        rule=rule,
+        target=target,
         tool="audit:verus" if args.audit else "verus",
     )
     start = time.monotonic()
@@ -212,11 +230,14 @@ def main() -> int:
             if args.keep:
                 record.artifacts = directory
             if args.audit:
-                audit_authorization(record, Path(directory) / "audit", args.evidence)
+                if args.evidence:
+                    audit.check_evidence(args.evidence, record, "verus")
+                work = Path(directory) / "audit"
+                stage(work, files)
+                record.diagnostics.append(check(work, None))
+                record.status = "proven"
             else:
-                campaign(
-                    record, Path(directory), FILES, auth.MUTATIONS, check, "proven"
-                )
+                campaign(record, Path(directory), files, mutations, check, "proven")
         if record.identity != identity(args.audit):
             raise ValueError("inputs changed during verification")
     except audit.Gap as error:
@@ -235,4 +256,14 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(
+        command(
+            rule="AUTH.SIGNED",
+            target="authorization",
+            files=FILES,
+            mutations=auth.MUTATIONS,
+            describe=describe,
+            identity=identity,
+            check=check,
+        )
+    )
