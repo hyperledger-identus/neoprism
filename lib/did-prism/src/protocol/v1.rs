@@ -1,4 +1,5 @@
 use identus_apollo::crypto::Verifiable;
+use identus_apollo::crypto::secp256k1::Secp256k1PublicKey;
 use protobuf::SpecialFields;
 
 use super::{DidStateConflictError, DidStateRc, OperationProcessor, OperationProcessorOps, ProcessError};
@@ -14,6 +15,9 @@ use crate::proto::prism_ssi::{ProtoCreateDID, ProtoDeactivateDID, ProtoUpdateDID
 use crate::proto::prism_storage::{ProtoCreateStorageEntry, ProtoDeactivateStorageEntry, ProtoUpdateStorageEntry};
 use crate::proto::prism_version::ProtoProtocolVersionUpdate;
 
+#[cfg(test)]
+mod authorization_tests;
+
 #[derive(Debug, Clone)]
 pub struct V1Processor {
     parameters: OperationParameters,
@@ -27,8 +31,13 @@ impl Default for V1Processor {
     }
 }
 
-impl OperationProcessorOps for V1Processor {
-    fn check_signature(&self, state: &DidStateRc, signed_operation: &SignedPrismOperation) -> Result<(), ProcessError> {
+impl V1Processor {
+    fn check_signature_with(
+        &self,
+        state: &DidStateRc,
+        signed_operation: &SignedPrismOperation,
+        verify: impl FnOnce(&Secp256k1PublicKey, &[u8], &[u8]) -> bool,
+    ) -> Result<(), ProcessError> {
         let key_id = PublicKeyId::parse(&signed_operation.signed_with, self.parameters.max_id_size)
             .map_err(|e| ProcessError::SignedPrismOperationInvalidSignedWith { source: e })?;
 
@@ -57,14 +66,14 @@ impl OperationProcessorOps for V1Processor {
             PublicKeyData::Master { data } if !is_storage_entry => {
                 let signature = signed_operation.signature.as_slice();
                 let message = operation.encode_to_vec();
-                if !data.verify(&message, signature) {
+                if !verify(data, &message, signature) {
                     Err(ProcessError::SignedPrismOperationInvalidSignature)?
                 }
             }
             PublicKeyData::Vdr { data } if is_storage_entry => {
                 let signature = signed_operation.signature.as_slice();
                 let message = operation.encode_to_vec();
-                if !data.verify(&message, signature) {
+                if !verify(data, &message, signature) {
                     Err(ProcessError::SignedPrismOperationInvalidSignature)?
                 }
             }
@@ -75,6 +84,12 @@ impl OperationProcessorOps for V1Processor {
         }
 
         Ok(())
+    }
+}
+
+impl OperationProcessorOps for V1Processor {
+    fn check_signature(&self, state: &DidStateRc, signed_operation: &SignedPrismOperation) -> Result<(), ProcessError> {
+        self.check_signature_with(state, signed_operation, Verifiable::verify)
     }
 
     fn create_did(
