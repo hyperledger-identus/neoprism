@@ -44,7 +44,8 @@ MUTATIONS = [
         "reuse-id",
         DECISION,
         "if slot.is_some()",
-        "if matches!(slot, Some(record) if record.revoked.is_none())",
+        # Shared reborrow: Verus rejects the implicit ref mut binding in a match guard.
+        "if matches!(&*slot, Some(record) if record.revoked.is_none())",
     ),
     Mutation(
         "partial-commit",
