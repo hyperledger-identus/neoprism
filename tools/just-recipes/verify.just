@@ -18,3 +18,9 @@ spec *args:
 [positional-arguments]
 aeneas *args:
     nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/eligibility.py aeneas "$@"
+
+# Regenerate and inspect eligibility declarations. Use --spec for independent Lean only.
+[positional-arguments]
+audit *args:
+    shell=aeneas; for arg in "$@"; do if [ "$arg" = --spec ]; then shell=lean; fi; done; \
+    nix develop --ignore-environment --keep HOME "./verification#$shell" --command python3 -B verification/tools/audit.py "$@"
