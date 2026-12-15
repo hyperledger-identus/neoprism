@@ -75,6 +75,16 @@ authorization-verus *args:
 rotation-verus *args:
     nix develop --ignore-environment --keep HOME ./verification/verus --command python3 -B verification/tools/rotation_verus.py "$@"
 
+# Check ordered V1 key-only rotation over a bounded symbolic domain
+[positional-arguments]
+rotation-kani *args:
+    nix develop --ignore-environment --keep HOME ./verification/kani --command python3 -B verification/tools/rotation_kani.py "$@"
+
+# Recheck the bounded rotation claims and optionally a saved campaign identity
+[positional-arguments]
+audit-rotation-kani *args:
+    nix develop --ignore-environment --keep HOME ./verification/kani --command python3 -B verification/tools/rotation_kani.py --audit "$@"
+
 # Check AUTH.SIGNED on the finite symbolic domain and replay isolated counterexamples
 [positional-arguments]
 authorization-kani *args:
@@ -84,6 +94,11 @@ authorization-kani *args:
 [positional-arguments]
 audit-kani *args:
     nix develop --ignore-environment --keep HOME ./verification/kani --command python3 -B verification/tools/kani.py --audit "$@"
+
+# Reproduce the hax V1 rotation extraction gap; --audit skips mutants
+[positional-arguments]
+rotation-hax *args:
+    nix develop --ignore-environment --keep HOME ./verification/hax --command python3 -B verification/tools/rotation_hax.py "$@"
 
 # Regenerate AUTH.SIGNED via hax's independent legacy-lean backend
 [positional-arguments]
