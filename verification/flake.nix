@@ -67,6 +67,7 @@
           pkgs.git
           pkgs.curl
           pkgs.jq
+          pkgs.python3
           pkgs.util-linux
         ];
         DYNAMIC_LINKER = pkgs.stdenv.cc.bintools.dynamicLinker;
@@ -75,7 +76,10 @@
         AENEAS_LEAN = "${aeneas}/lean";
       };
       devShells.x86_64-linux.lean = pkgs.mkShellNoCC {
-        packages = [ lean ];
+        packages = [
+          lean
+          pkgs.python3
+        ];
       };
     };
 }

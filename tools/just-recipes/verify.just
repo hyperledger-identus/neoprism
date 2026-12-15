@@ -8,3 +8,13 @@ lean +args:
 # Regenerate and prove a toy Rust function; no production coverage
 smoke:
     nix develop --ignore-environment --keep HOME ./verification#aeneas --command bash verification/smoke/check.sh
+
+# Prove positive and negative eligibility in the independent model
+[positional-arguments]
+spec *args:
+    nix develop --ignore-environment --keep HOME ./verification#lean --command python3 -B verification/tools/eligibility.py spec "$@"
+
+# Regenerate eligibility, check refinement, kill a crossed-role mutant, recheck
+[positional-arguments]
+aeneas *args:
+    nix develop --ignore-environment --keep HOME ./verification#aeneas --command python3 -B verification/tools/eligibility.py aeneas "$@"

@@ -16,7 +16,7 @@ use crate::did::error::{
     CreateDidOperationError, DeactivateDidOperationError, PublicKeyError, PublicKeyIdError, ServiceEndpointError,
     ServiceError, ServiceIdError, ServiceTypeError, UpdateDidOperationError,
 };
-use crate::did::operation::OperationParameters;
+use crate::did::operation::{KeyUsage, OperationParameters};
 use crate::error::InvalidInputSizeError;
 use crate::proto::prism_ssi::public_key::Key_data;
 use crate::proto::prism_ssi::update_didaction::Action;
@@ -517,18 +517,6 @@ impl PublicKeyData {
             Self::Other { usage, .. } => *usage,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyUsage {
-    MasterKey,
-    IssuingKey,
-    KeyAgreementKey,
-    AuthenticationKey,
-    RevocationKey,
-    CapabilityInvocationKey,
-    CapabilityDelegationKey,
-    VdrKey,
 }
 
 impl KeyUsage {

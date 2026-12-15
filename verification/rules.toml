@@ -1,0 +1,46 @@
+# Clause numbers are inclusive source lines in these exact documents.
+[sources.method]
+url   = "https://github.com/input-output-hk/prism-did-method-spec/blob/fdd9007e23dc08d94d1a2b66b2dc26d1db499422/w3c-spec/PRISM-method.md"
+scope = "V1 method baseline, not a W3C Recommendation"
+
+[sources.vdr]
+url   = "https://github.com/hyperledger-identus/prism-vdr-driver/blob/1b54d002e4a272e0e340c3812eea5e1bc0a31f85/prism-vdr-specification.md"
+scope = "draft storage extension, not a ratified amendment"
+
+[[rules]]
+id = "AUTH.ROLE"
+target = "eligibility"
+clauses = [
+  "method:222-252,287-298,345-362 (operation domain and usages)",
+  "method:617-636,639-647,712-725,727-738 (create, update, deactivate, version update)",
+  "vdr:88-96,148-154,437-477,556-568 (SSI, storage and VDR_KEY)",
+  "vdr:196-213,656-696 (validation and storage schema)",
+]
+requirement = """
+Only MASTER_KEY (1) qualifies for the four method operations. Only VDR_KEY (8)
+qualifies for storage create, update and deactivate. Reject crossed roles and
+all other parsed purposes. Eligibility does not imply authorization."""
+ambiguity = """
+The draft conditions owner/key validation on E-7-1 and its schema comments
+mention an issuing key. We apply the purpose-8 profile to all three storage
+kinds, not a claim about ownerless events. SYSTEM_UPDATE_DID is TBD in the
+method (23-26); master eligibility does not establish system authority."""
+domain = "Every parsed key usage (8) and operation class (2)"
+assumptions = [
+  "Typed inputs only; unknown usages and unsupported operation kinds are not represented.",
+  "Operation classification and mapping PublicKeyData to KeyUsage are separate adapter obligations.",
+]
+production = [
+  "did::operation::KeyUsage",
+  "protocol::kernel::OperationClass",
+  "protocol::kernel::is_eligible",
+  "protocol::v1::V1Processor::check_signature_with",
+]
+spec = "Prism.eligible"
+theorems = [ "Prism.eligible_positive", "Prism.eligible_negative" ]
+refinement = "Prism.Refinement.eligible_refines"
+obligation = "Terminate without modeled failure and return exactly the specification Boolean."
+tests = [
+  "authorization::published_operations_check_usage_before_signature_and_dispatch",
+  "ssi_operation_parse::key_usage_parse_all_variants",
+]
