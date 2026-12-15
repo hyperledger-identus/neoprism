@@ -60,6 +60,11 @@ rotation-spec *args:
 authorization-verus *args:
     nix develop --ignore-environment --keep HOME ./verification/verus --command python3 -B verification/tools/verus.py "$@"
 
+# Prove key-only rotation under the V1 retained limit; --audit [--evidence PATH] for a fresh proof
+[positional-arguments]
+rotation-verus *args:
+    nix develop --ignore-environment --keep HOME ./verification/verus --command python3 -B verification/tools/rotation_verus.py "$@"
+
 # Check AUTH.SIGNED on the finite symbolic domain and replay isolated counterexamples
 [positional-arguments]
 authorization-kani *args:
