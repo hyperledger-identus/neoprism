@@ -18,8 +18,13 @@ use crate::proto::prism_ssi::{ProtoCreateDID, ProtoDeactivateDID, ProtoUpdateDID
 use crate::proto::prism_storage::{ProtoCreateStorageEntry, ProtoDeactivateStorageEntry, ProtoUpdateStorageEntry};
 use crate::proto::prism_version::ProtoProtocolVersionUpdate;
 
+#[path = "kernel/authorization.rs"]
+mod authorization;
 pub mod error;
+mod kernel;
 pub mod resolver;
+#[path = "kernel/rotation.rs"]
+mod rotation;
 mod v1;
 
 #[derive(Debug, Clone)]

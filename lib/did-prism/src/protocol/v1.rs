@@ -1,6 +1,8 @@
 use identus_apollo::crypto::Verifiable;
+use identus_apollo::crypto::secp256k1::Secp256k1PublicKey;
 use protobuf::SpecialFields;
 
+use super::authorization::{Denial, Kind, Signer, authorize};
 use super::{DidStateConflictError, DidStateRc, OperationProcessor, OperationProcessorOps, ProcessError};
 use crate::did::Error as DidError;
 use crate::did::operation::{
@@ -13,6 +15,10 @@ use crate::proto::prism::prism_operation::Operation;
 use crate::proto::prism_ssi::{ProtoCreateDID, ProtoDeactivateDID, ProtoUpdateDID};
 use crate::proto::prism_storage::{ProtoCreateStorageEntry, ProtoDeactivateStorageEntry, ProtoUpdateStorageEntry};
 use crate::proto::prism_version::ProtoProtocolVersionUpdate;
+
+#[cfg(test)]
+mod authorization_tests;
+mod rotation_adapter;
 
 #[derive(Debug, Clone)]
 pub struct V1Processor {
@@ -27,54 +33,57 @@ impl Default for V1Processor {
     }
 }
 
-impl OperationProcessorOps for V1Processor {
-    fn check_signature(&self, state: &DidStateRc, signed_operation: &SignedPrismOperation) -> Result<(), ProcessError> {
+impl V1Processor {
+    fn check_signature_with(
+        &self,
+        state: &DidStateRc,
+        signed_operation: &SignedPrismOperation,
+        verify: impl FnOnce(&Secp256k1PublicKey, &[u8], &[u8]) -> bool,
+    ) -> Result<(), ProcessError> {
         let key_id = PublicKeyId::parse(&signed_operation.signed_with, self.parameters.max_id_size)
             .map_err(|e| ProcessError::SignedPrismOperationInvalidSignedWith { source: e })?;
 
-        let Some(pk) = state.public_keys.get(&key_id) else {
-            Err(ProcessError::SignedPrismOperationSignedWithKeyNotFound { id: key_id })?
-        };
-
-        if pk.is_revoked() {
-            Err(ProcessError::SignedPrismOperationSignedWithRevokedKey { id: key_id.clone() })?
-        }
-
-        let operation = signed_operation
-            .operation
-            .as_ref()
-            .ok_or(ProcessError::SignedPrismOperationMissingOperation)?;
-        let operation_inner = operation
-            .operation
-            .as_ref()
-            .ok_or(ProcessError::SignedPrismOperationMissingOperation)?;
-        let is_storage_entry = matches!(
-            operation_inner,
-            Operation::CreateStorageEntry(_) | Operation::UpdateStorageEntry(_) | Operation::DeactivateStorageEntry(_)
-        );
-
-        match &pk.get().data {
-            PublicKeyData::Master { data } if !is_storage_entry => {
-                let signature = signed_operation.signature.as_slice();
-                let message = operation.encode_to_vec();
-                if !data.verify(&message, signature) {
-                    Err(ProcessError::SignedPrismOperationInvalidSignature)?
+        let signer = state.public_keys.get(&key_id).map(|pk| Signer {
+            usage: pk.get().data.usage(),
+            revoked: pk.is_revoked(),
+            key: &pk.get().data,
+        });
+        let operation = signed_operation.operation.as_ref().and_then(|operation| {
+            let kind = match operation.operation.as_ref()? {
+                Operation::CreateDid(_) => Kind::CreateDid,
+                Operation::UpdateDid(_) => Kind::UpdateDid,
+                Operation::DeactivateDid(_) => Kind::DeactivateDid,
+                Operation::ProtocolVersionUpdate(_) => Kind::ProtocolVersionUpdate,
+                Operation::CreateStorageEntry(_) => Kind::CreateStorage,
+                Operation::UpdateStorageEntry(_) => Kind::UpdateStorage,
+                Operation::DeactivateStorageEntry(_) => Kind::DeactivateStorage,
+            };
+            Some((kind, operation))
+        });
+        authorize(
+            signer,
+            operation,
+            signed_operation.signature.as_slice(),
+            |key, op, signature| match key {
+                PublicKeyData::Master { data } | PublicKeyData::Vdr { data } => {
+                    verify(data, &op.encode_to_vec(), signature)
                 }
-            }
-            PublicKeyData::Vdr { data } if is_storage_entry => {
-                let signature = signed_operation.signature.as_slice();
-                let message = operation.encode_to_vec();
-                if !data.verify(&message, signature) {
-                    Err(ProcessError::SignedPrismOperationInvalidSignature)?
-                }
-            }
-            pk => Err(ProcessError::SignedPrismOperationSignedWithInvalidKey {
-                id: key_id,
-                usage: pk.usage(),
-            })?,
-        }
+                _ => false,
+            },
+        )
+        .map_err(|reason| match reason {
+            Denial::MissingKey => ProcessError::SignedPrismOperationSignedWithKeyNotFound { id: key_id },
+            Denial::Revoked => ProcessError::SignedPrismOperationSignedWithRevokedKey { id: key_id },
+            Denial::MissingOperation => ProcessError::SignedPrismOperationMissingOperation,
+            Denial::InvalidKey(usage) => ProcessError::SignedPrismOperationSignedWithInvalidKey { id: key_id, usage },
+            Denial::InvalidSignature => ProcessError::SignedPrismOperationInvalidSignature,
+        })
+    }
+}
 
-        Ok(())
+impl OperationProcessorOps for V1Processor {
+    fn check_signature(&self, state: &DidStateRc, signed_operation: &SignedPrismOperation) -> Result<(), ProcessError> {
+        self.check_signature_with(state, signed_operation, Verifiable::verify)
     }
 
     fn create_did(
@@ -113,13 +122,26 @@ impl OperationProcessorOps for V1Processor {
             Err(DidStateConflictError::UnmatchedPreviousOperationHash)?
         }
 
-        // clone and mutate candidate state
-        let mut candidate_state = state.clone();
         let prism_operation = PrismOperation {
             operation: Some(Operation::UpdateDid(operation)),
             special_fields: prism_operation_special_fields,
         };
-        candidate_state.with_last_operation_hash(prism_operation.operation_hash());
+        let next = prism_operation.operation_hash();
+        if let Some(result) = rotation_adapter::key_only(
+            state,
+            &parsed_operation.actions,
+            &metadata,
+            next,
+            self.parameters.max_public_keys,
+        ) {
+            let candidate = result?;
+            UpdateDidValidator::validate_services(&self.parameters, &candidate)?;
+            return Ok(candidate);
+        }
+
+        // Mixed batches keep their original interleaved key/service/context semantics.
+        let mut candidate_state = state.clone();
+        candidate_state.with_last_operation_hash(next);
         for action in parsed_operation.actions {
             apply_update_action(&mut candidate_state, action, &metadata)?;
         }
@@ -288,7 +310,12 @@ impl Validator for UpdateDidValidator {
             })?
         }
 
-        // check service count does not exeed limit
+        Self::validate_services(param, state)
+    }
+}
+
+impl UpdateDidValidator {
+    fn validate_services(param: &OperationParameters, state: &DidStateRc) -> Result<(), ProcessError> {
         if state.services.len() > param.max_services {
             Err(DidStateConflictError::AfterUpdateServiceExceedLimit {
                 limit: param.max_services,
