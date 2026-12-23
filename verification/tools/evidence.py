@@ -3,6 +3,7 @@
 import hashlib
 import json
 import resource
+from argparse import ArgumentParser
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
@@ -19,6 +20,14 @@ Status = Literal[
     "tool_error",
     "not_run",
 ]
+
+
+def add_evidence_argument(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "--evidence",
+        type=Path,
+        help="also require a matching .json record under target/verification (no symlinks or ..)",
+    )
 
 
 def fingerprint(paths: Iterable[Path]) -> str:
@@ -96,6 +105,22 @@ class Evidence(BaseModel):
         ):
             raise ValueError("incomplete successful evidence")
         return record
+
+    @classmethod
+    def load(cls, path: Path) -> "Evidence":
+        # Resolve the working tree, not a potentially redirected target directory.
+        root = Path.cwd().resolve() / "target/verification"
+        resolved = path.resolve(strict=True)
+        if (
+            not resolved.is_relative_to(root)
+            or resolved != path.absolute()
+            or resolved.suffix != ".json"
+            or not resolved.is_file()
+        ):
+            raise ValueError(
+                f"{path}: evidence must be a regular .json file under target/verification (no symlinks or ..)"
+            )
+        return cls.ingest(json.loads(resolved.read_bytes()))
 
     def require_campaign(self) -> None:
         expected = required_mutations(self.rule, self.tool)

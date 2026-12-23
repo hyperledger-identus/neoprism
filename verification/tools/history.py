@@ -10,7 +10,7 @@ import rotation
 import rotation_aeneas
 from campaign import stage
 from eligibility import LEAN, ROOT, RULES, compile_lean, run
-from evidence import Evidence, fingerprint
+from evidence import Evidence, add_evidence_argument, fingerprint
 
 SPECS = [*rotation.SPECS, LEAN / "Prism/Spec/History.lean"]
 THEOREMS = LEAN / "Prism/Theorems/History.lean"
@@ -135,7 +135,7 @@ def main() -> int:
     parser.add_argument("tool", choices=["lean", "aeneas"])
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--audit", action="store_true")
-    parser.add_argument("--evidence", type=Path)
+    add_evidence_argument(parser)
     args = parser.parse_args()
     if args.evidence and not args.audit:
         parser.error("--evidence requires --audit")

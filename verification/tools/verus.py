@@ -13,7 +13,7 @@ import authorization as auth
 import eligibility
 from campaign import Mutation, Survived, campaign, stage
 from eligibility import run
-from evidence import Evidence, fingerprint
+from evidence import Evidence, add_evidence_argument, fingerprint
 
 ROOT = Path("verification/verus")
 AUTHORIZE = ROOT / "authorize.attr"
@@ -214,11 +214,7 @@ def command(
     parser.add_argument(
         "--audit", action="store_true", help="regenerate and check clean proof only"
     )
-    parser.add_argument(
-        "--evidence",
-        type=Path,
-        help="also require matching Verus evidence in audit mode",
-    )
+    add_evidence_argument(parser)
     args = parser.parse_args()
     if args.evidence and not args.audit:
         parser.error("--evidence requires --audit")

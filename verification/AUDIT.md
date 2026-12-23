@@ -27,6 +27,10 @@ just verify::aeneas > target/verification/role.json
 just verify::audit --evidence target/verification/role.json
 ```
 
+All audits accept `--evidence` only for regular `.json` files under
+`target/verification/` in the current working directory. Use a relative or
+absolute path without symlinks or `..` components.
+
 For `verify::spec` evidence add `--spec` to the audit. Missing, non-proven,
 stale or mismatched records cannot pass. The audit compares rule, target,
 tool, versions, bounds, assumptions, domain and input hashes. It always

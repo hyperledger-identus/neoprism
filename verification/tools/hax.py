@@ -10,7 +10,7 @@ import authorization as auth
 import eligibility
 from campaign import Mutation, Survived, campaign, stage
 from eligibility import LEAN, ROOT, RULES, compile_lean, run
-from evidence import Evidence, fingerprint
+from evidence import Evidence, add_evidence_argument, fingerprint
 
 HAX = ROOT / "hax"
 MANIFEST = HAX / "Cargo.toml"
@@ -134,9 +134,7 @@ def main() -> int:
     parser.add_argument(
         "--audit", action="store_true", help="regenerate and check the clean proof only"
     )
-    parser.add_argument(
-        "--evidence", type=Path, help="also check saved proof provenance in audit mode"
-    )
+    add_evidence_argument(parser)
     args = parser.parse_args()
     if args.evidence and not args.audit:
         parser.error("--evidence requires --audit")

@@ -50,7 +50,7 @@ class History(unittest.TestCase):
         self.check_audit("history-aeneas", record)
 
     def check_audit(self, recipe: str, record: dict) -> None:
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir="target/verification") as directory:
             path = Path(directory) / "proof.json"
             command = ["just", f"verify::{recipe}", "--audit", "--evidence", path]
             path.write_text(json.dumps(record))

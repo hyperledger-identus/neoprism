@@ -1,6 +1,5 @@
 """Integrity policy for finite authorization checks; not another production proof."""
 
-import json
 from pathlib import Path
 
 import authorization
@@ -21,7 +20,7 @@ def check_claim(driver: Path) -> None:
 
 
 def check_evidence(path: Path, record: Evidence) -> None:
-    saved = Evidence.ingest(json.loads(path.read_bytes()))
+    saved = Evidence.load(path)
     if saved.status != "bounded" or saved.tool != "kani":
         raise Gap(f"{path}: expected bounded Kani evidence")
     saved.require_campaign()

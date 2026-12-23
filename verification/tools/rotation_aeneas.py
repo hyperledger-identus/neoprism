@@ -10,7 +10,7 @@ import eligibility
 import rotation
 from campaign import Mutation, Survived, campaign, stage
 from eligibility import LEAN, ROOT, RULES, compile_lean, run
-from evidence import Evidence, fingerprint
+from evidence import Evidence, add_evidence_argument, fingerprint
 
 PROBES = LEAN / "Prism/Examples/AeneasRotation.lean"
 PROOF = LEAN / "Prism/Refinement/Rotation.lean"
@@ -159,7 +159,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--audit", action="store_true", help="fresh clean proof only")
-    parser.add_argument("--evidence", type=Path)
+    add_evidence_argument(parser)
     args = parser.parse_args()
     if args.evidence and not args.audit:
         parser.error("--evidence requires --audit")

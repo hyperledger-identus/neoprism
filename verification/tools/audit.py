@@ -14,7 +14,7 @@ from pathlib import Path
 import authorization
 import eligibility
 from eligibility import LEAN, RULES, compile_lean, run
-from evidence import Evidence, fingerprint
+from evidence import Evidence, add_evidence_argument, fingerprint
 
 AUDIT = LEAN / "Audit.lean"
 # The expected declarations are maintained separately from the rule catalogue.
@@ -59,7 +59,7 @@ def catalogue(record: Evidence) -> dict:
 
 
 def check_evidence(path: Path, record: Evidence, tool: str) -> None:
-    prior = Evidence.ingest(json.loads(path.read_bytes()))
+    prior = Evidence.load(path)
     if (prior.rule, prior.target, prior.tool) != (record.rule, record.target, tool):
         raise Gap(f"{path}: expected {record.rule}/{record.target}/{tool}")
     if prior.status != "proven":
@@ -177,9 +177,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rule", default="AUTH.ROLE")
     parser.add_argument("--spec", action="store_true")
-    parser.add_argument(
-        "--evidence", type=Path, help="also require a matching proof record (JSON)"
-    )
+    add_evidence_argument(parser)
     args = parser.parse_args()
     tool = "lean" if args.spec else "aeneas"
     record = Evidence(

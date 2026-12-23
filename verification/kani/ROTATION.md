@@ -3,9 +3,9 @@
 From the repository root inside `nix develop` on x86_64-linux:
 
 ```bash
-mkdir -p target
-just verify::rotation-kani --keep >target/rotation-kani.json
-just verify::audit-rotation-kani --evidence target/rotation-kani.json
+mkdir -p target/verification
+just verify::rotation-kani --keep >target/verification/rotation-kani.json
+just verify::audit-rotation-kani --evidence target/verification/rotation-kani.json
 python -B verification/tools/test_rotation_kani.py
 ```
 
@@ -102,7 +102,7 @@ For example, expect one failing test, `ROT.ATOMIC replacement mismatch`
 and exit 1:
 
 ```bash
-work=$(jq -r .artifacts target/rotation-kani.json)/partial-commit
+work=$(jq -r .artifacts target/verification/rotation-kani.json)/partial-commit
 nix develop --ignore-environment --keep HOME ./verification/kani --command \
   bash -c 'cd "$1" && kani-driver playback -Z concrete-playback verification/kani/replay.rs -- kani_concrete_playback_late_failure_' _ "$work"
 ```

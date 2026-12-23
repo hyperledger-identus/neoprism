@@ -45,7 +45,9 @@ class Hax(unittest.TestCase):
             self.assertIn("⊢ False", mutation["diagnostic"])
 
     def test_stale_proof_is_not_audited_as_current(self) -> None:
-        with tempfile.NamedTemporaryFile(mode="w") as evidence:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir="target/verification", suffix=".json"
+        ) as evidence:
             stale = json.loads(json.dumps(self.record))
             stale["identity"]["source"] = "stale"
             json.dump(stale, evidence)

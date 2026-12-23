@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+PROOF = "target/verification/proof.json"
+
 
 class Audit(unittest.TestCase):
     def fixture(self) -> Path:
@@ -25,8 +27,15 @@ class Audit(unittest.TestCase):
         return root
 
     def assert_gap(
-        self, root: Path, message: str, *args: str, status: str | None = None
+        self,
+        root: Path,
+        message: str,
+        *args: str,
+        status: str | None = None,
+        kani: bool = False,
     ) -> None:
+        shell = "aeneas" if args and "--spec" not in args else "lean"
+        verification = Path("verification").resolve()
         result = subprocess.run(
             [
                 "nix",
@@ -34,11 +43,11 @@ class Audit(unittest.TestCase):
                 "--ignore-environment",
                 "--keep",
                 "HOME",
-                f"{Path('verification').resolve()}#{'aeneas' if args and '--spec' not in args else 'lean'}",
+                verification / "kani" if kani else f"{verification}#{shell}",
                 "--command",
                 "python3",
                 "-B",
-                "verification/tools/audit.py",
+                "verification/tools/kani.py" if kani else "verification/tools/audit.py",
                 *(args or ["--spec"]),
             ],
             cwd=root,
@@ -53,6 +62,52 @@ class Audit(unittest.TestCase):
         if status:
             self.assertEqual(evidence["status"], status)
         self.assertIn(message, "\n".join(evidence["diagnostics"]))
+
+    def assert_rejected_path(self, root: Path, path: Path) -> None:
+        for kani in (False, True):
+            with self.subTest(path=path, kani=kani):
+                self.assert_gap(
+                    root,
+                    "evidence must be a regular .json file under target/verification",
+                    "--audit" if kani else "--spec",
+                    "--evidence",
+                    str(path),
+                    status="tool_error",
+                    kani=kani,
+                )
+
+    def test_evidence_must_stay_under_verification(self) -> None:
+        root = self.fixture()
+        outside = Path("target/verification-other/proof.json")
+        (root / outside).parent.mkdir(parents=True)
+        (root / outside).write_text("{}")
+        self.assert_rejected_path(root, root / outside)
+        self.assert_rejected_path(
+            root, Path("target/verification/../verification-other/proof.json")
+        )
+
+    def test_evidence_cannot_escape_through_symlinks(self) -> None:
+        proof = Path("target/verification/ci/proof.json")
+        for component in (proof, *proof.parents[:-1]):
+            root = self.fixture()
+            link = root / component
+            link.parent.mkdir(parents=True, exist_ok=True)
+            outside = root / "outside"
+            if component != proof:
+                outside.mkdir()
+            link.symlink_to(outside)
+            (root / proof).parent.mkdir(parents=True, exist_ok=True)
+            (root / proof).write_text("{}")
+            self.assert_rejected_path(root, proof)
+
+    def test_evidence_requires_a_regular_json_file(self) -> None:
+        root = self.fixture()
+        directory = Path("target/verification/folder.json")
+        (root / directory).mkdir(parents=True)
+        self.assert_rejected_path(root, directory)
+        other = directory / "proof.txt"
+        (root / other).write_text("{}")
+        self.assert_rejected_path(root, other)
 
     def test_weaker_conclusion_builds_but_is_not_the_claim(self) -> None:
         root = self.fixture()
@@ -110,8 +165,9 @@ class Audit(unittest.TestCase):
             subprocess.check_output(["just", "verify::aeneas"], text=True)
         )
         record["mutations"] = []
-        (root / "proof.json").write_text(json.dumps(record))
-        self.assert_gap(root, "incomplete mutation", "--evidence", "proof.json")
+        (root / PROOF).parent.mkdir(parents=True)
+        (root / PROOF).write_text(json.dumps(record))
+        self.assert_gap(root, "incomplete mutation", "--evidence", PROOF)
 
     def test_catalogue_drops_obligation(self) -> None:
         root = self.fixture()
@@ -130,10 +186,11 @@ class Audit(unittest.TestCase):
         result = subprocess.run(
             ["just", "verify::aeneas"], text=True, capture_output=True, check=True
         )
-        (root / "proof.json").write_text(result.stdout)
+        (root / PROOF).parent.mkdir(parents=True)
+        (root / PROOF).write_text(result.stdout)
         kernel = root / "lib/did-prism/src/protocol/kernel/mod.rs"
         kernel.write_text(kernel.read_text() + "\n// unrelated edit\n")
-        self.assert_gap(root, "stale source", "--evidence", "proof.json")
+        self.assert_gap(root, "stale source", "--evidence", PROOF)
 
     def test_unsupported_record_never_upgraded(self) -> None:
         root = self.fixture()
@@ -156,9 +213,10 @@ class Audit(unittest.TestCase):
             check=False,
         )
         self.assertEqual(json.loads(result.stdout)["status"], "unsupported")
-        (root / "proof.json").write_text(result.stdout)
+        (root / PROOF).parent.mkdir(parents=True)
+        (root / PROOF).write_text(result.stdout)
         self.assert_gap(
-            root, "status unsupported", "--evidence", "proof.json", status="unsupported"
+            root, "status unsupported", "--evidence", PROOF, status="unsupported"
         )
 
     def test_authorization_rejects_weakened_claim(self) -> None:
@@ -231,9 +289,14 @@ class Audit(unittest.TestCase):
         self.assert_gap(root, "Prism.eligible_negative", status="unresolved")
 
     def test_independent_spec(self) -> None:
-        root = self.fixture()
-        proof = root / "proof.json"
-        proof.write_text(subprocess.check_output(["just", "verify::spec"], text=True))
+        record = subprocess.check_output(["just", "verify::spec"], text=True)
+        with tempfile.TemporaryDirectory(dir="target/verification") as directory:
+            proof = Path(directory) / "proof.json"
+            proof.write_text(record)
+            for path in (proof, proof.relative_to(Path.cwd())):
+                self.assert_independent_spec(path)
+
+    def assert_independent_spec(self, proof: Path) -> None:
         result = subprocess.run(
             ["just", "verify::audit", "--spec", "--evidence", proof],
             text=True,

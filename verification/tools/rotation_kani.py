@@ -12,7 +12,7 @@ import rotation
 from audit import Gap, catalogue
 from campaign import Mutation, campaign, stage
 from eligibility import ROOT, RULES, run
-from evidence import Evidence, fingerprint
+from evidence import Evidence, add_evidence_argument, fingerprint
 
 DRIVER = kani.KANI / "rotation.rs"
 FILES = [*rotation.FILES, DRIVER]
@@ -167,7 +167,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--audit", action="store_true")
-    parser.add_argument("--evidence", type=Path)
+    add_evidence_argument(parser)
     args = parser.parse_args()
     if args.evidence and not args.audit:
         parser.error("--evidence is for audit-rotation-kani")

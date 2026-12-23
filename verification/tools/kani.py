@@ -1,13 +1,13 @@
 """Check AUTH.SIGNED with the standalone Kani driver.
 
 From the repository root inside nix develop:
-    mkdir -p target
-    just verify::authorization-kani --keep > target/kani.json
-    just verify::audit-kani --evidence target/kani.json
+    mkdir -p target/verification
+    just verify::authorization-kani --keep > target/verification/kani.json
+    just verify::audit-kani --evidence target/verification/kani.json
 
 The campaign replays each counterexample automatically. For manual replay
 use the retained mutation directory and expect exactly one test failure:
-    work=$(jq -r .artifacts target/kani.json)/accept-revoked
+    work=$(jq -r .artifacts target/verification/kani.json)/accept-revoked
     nix develop --ignore-environment --keep HOME ./verification/kani --command \\
         bash -c 'cd "$1" && kani-driver playback -Z concrete-playback verification/kani/replay.rs -- kani_concrete_playback_signed_decision_' _ "$work"
 
@@ -28,7 +28,7 @@ import eligibility
 from audit import Gap, catalogue
 from campaign import Mutation, Survived, campaign, stage
 from eligibility import ROOT, run
-from evidence import Evidence, fingerprint
+from evidence import Evidence, add_evidence_argument, fingerprint
 
 KANI = ROOT / "kani"
 DRIVER = KANI / "authorization.rs"
@@ -276,7 +276,7 @@ def main() -> int:
     )
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--audit", action="store_true")
-    parser.add_argument("--evidence", type=Path)
+    add_evidence_argument(parser)
     args = parser.parse_args()
     if args.evidence and not args.audit:
         parser.error("--evidence is for audit-kani")

@@ -36,7 +36,7 @@ class RotationAeneas(unittest.TestCase):
             self.assertEqual(mutation["clean_rerun"], "proven")
             self.assertIn(expected[mutation["id"]], mutation["diagnostic"])
 
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir="target/verification") as directory:
             proof = Path(directory) / "proof.json"
             proof.write_text(result.stdout)
             command = [

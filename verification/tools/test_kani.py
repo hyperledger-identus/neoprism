@@ -38,13 +38,14 @@ class Kani(unittest.TestCase):
             self.assertIn("AUTH.SIGNED decision mismatch", mutation["diagnostic"])
             self.assertIn("0 passed; 1 failed", mutation["diagnostic"])
 
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir="target/verification") as directory:
             saved = Path(directory) / "evidence.json"
             saved.write_text(result.stdout)
-            audit = self.audit(saved)
-            self.assertEqual(audit["status"], "bounded")
-            self.assertEqual(audit["tool"], "audit:kani")
-            self.assertIn("audit", audit["identity"])
+            for path in (saved, saved.relative_to(Path.cwd())):
+                audit = self.audit(path)
+                self.assertEqual(audit["status"], "bounded")
+                self.assertEqual(audit["tool"], "audit:kani")
+                self.assertIn("audit", audit["identity"])
 
             record["identity"]["source"] = "stale"
             saved.write_text(json.dumps(record))

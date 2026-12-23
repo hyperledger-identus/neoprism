@@ -100,7 +100,7 @@ class Verus(unittest.TestCase):
             self.assertIn("postcondition not satisfied", mutation["diagnostic"])
             self.assertIn("authorization_tests::", mutation["diagnostic"])
 
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir="target/verification") as directory:
             path = Path(directory) / "proof.json"
             path.write_text(json.dumps(record))
             audit = self.run_command("--audit", "--evidence", str(path))

@@ -22,7 +22,7 @@ class RotationKani(unittest.TestCase):
         cls.record = json.loads(result.stdout)
 
     def test_current_and_stale_evidence(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir="target/verification") as directory:
             saved = Path(directory) / "rotation.json"
             saved.write_text(json.dumps(self.record))
             audit = self.audit(saved)
