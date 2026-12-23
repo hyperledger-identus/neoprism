@@ -99,9 +99,10 @@ Success produces a fresh `smoke.llbc`, `Smoke.lean` with `def invert`, and
 
    ```bash
    candidate=$(nix build --no-link --print-out-paths --impure --expr '
-     let f = builtins.getFlake (toString ./.);
-         o = builtins.getFlake "github:oxalica/rust-overlay/67021b279bfffe654a0201ede805748a255ae5a7";
-     in (o.lib.mkRustBin {} f.inputs.nixpkgs.legacyPackages.x86_64-linux).nightly."2026-11-25".minimal')
+     let projectFlake = builtins.getFlake (toString ./.);
+         rustOverlay = builtins.getFlake "github:oxalica/rust-overlay/67021b279bfffe654a0201ede805748a255ae5a7";
+     in (rustOverlay.lib.mkRustBin {} projectFlake.inputs.nixpkgs.legacyPackages.x86_64-linux)
+       .nightly."2026-11-25".minimal')
    export PATH="$candidate/bin:$PATH"
    ```
 
@@ -121,11 +122,27 @@ Success produces a fresh `smoke.llbc`, `Smoke.lean` with `def invert`, and
 - **Linux builds, not runtime tests:** `nix build` succeeded for `.#neoprism-bin`,
   `.#neoprism-bin-x86_64-linux`, `.#neoprism-bin-aarch64-linux` and both
   release images (`.#neoprism-docker-linux-amd64` and `.#neoprism-docker-linux-arm64`).
-- **aarch64-darwin, evaluation only:** from Linux, `nix eval` resolved
+- **aarch64-darwin, checked from Linux:** `nix eval` resolved
   `.#devShells.aarch64-darwin.default.drvPath`, the default check, native and
-  cross binaries and release image derivations. No macOS builder was available.
+  cross binaries and release image derivations. We downloaded all nine Rust
+  component archives for the shell and verified their SHA-256 hashes against
+  both the pinned overlay and the [nightly manifest](https://static.rust-lang.org/dist/2026-11-25/channel-rust-nightly.toml).
+  No macOS builder was available to run the shell, builds or tests.
 - **Separate checks:** `nix flake check --all-systems --no-build` timed out
   fetching `cardano-haskell-packages` for `cardano-testnet-docker`. `just lint-text`
   found existing EditorConfig errors under `.pi/skills/impeccable`; changed
   files passed. `just format` in a scratch copy only realigned existing
   `Cargo.toml` whitespace.
+
+To complete native validation, run from the repository root on an Apple Silicon
+Mac with Nix flakes enabled. Check that `rustc -Vv` reports `aarch64-apple-darwin`
+and the compiler commit listed above.
+
+```bash
+nix develop --command bash -euc '
+  rustc -Vv
+  just init
+  just build
+  nix build --no-link .#checks.aarch64-darwin.default .#neoprism-bin
+'
+```
