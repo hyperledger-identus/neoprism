@@ -1,3 +1,4 @@
+import Checks.Policy
 import Checks.Refinement
 
 open NeoPrism NeoPrism.Refinement
@@ -12,7 +13,5 @@ example : ∀ (state : fixture.State) (action : fixture.Action) (actor : Option 
 -- sorryAx (including admit) and any fixture-specific axiom.
 run_cmd do
   let claim := ``NeoPrism.Refinement.transition_refines
-  let axioms ← Lean.collectAxioms claim
-  unless axioms.all (#[``propext, ``Classical.choice, ``Quot.sound].contains ·) do
-    throwError "{claim} has unexpected axioms among: {axioms}"
+  let axioms ← Checks.checkAxioms claim
   Lean.logInfo m!"{claim} depends on axioms: {axioms}"

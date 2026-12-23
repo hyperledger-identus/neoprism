@@ -1,3 +1,6 @@
+// Aeneas follows the declaration, not re-exports. Keep the Lean name fixture.Error.
+include!("error.rs");
+
 #[derive(Debug, PartialEq)]
 pub enum State {
     Locked,
@@ -13,13 +16,7 @@ pub struct Actor {
     pub authorized: bool,
 }
 
-#[derive(Debug, PartialEq)]
-pub enum Error {
-    Unauthorized,
-    InvalidTransition,
-}
-
-pub fn eligible(actor: Option<&Actor>) -> bool {
+fn eligible(actor: Option<&Actor>) -> bool {
     match actor {
         Some(actor) => actor.authorized,
         None => false,

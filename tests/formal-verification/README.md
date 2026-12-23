@@ -69,8 +69,8 @@ if the lockfile changes or the cache is missing.
 
 The probe regenerates `artifacts/did-prism/did_prism.llbc` and
 `NeoPrism/Generated/DidPrism.lean`. [Checks.DidPrism](Checks/DidPrism.lean)
-imports the method, checks its type and rejects opaque declarations. To
-inspect the body in Lean:
+imports the method, checks its type and applies the same [definition and
+axiom checks](Checks/Policy.lean) as the fixture. To inspect the body in Lean:
 
 ```lean
 import NeoPrism.Generated.DidPrism
@@ -99,6 +99,12 @@ the root `cargo test` does not exercise it. The tests cover all 12 combinations
 of two states, two actions and three actor cases. Missing and unauthorized
 actors always get `Unauthorized`, even for redundant actions. An authorized
 actor can change the state; repeating an action yields `InvalidTransition`.
+
+[Error](fixture/src/error.rs) represents those two domain outcomes, not
+diagnostics. The fixture deliberately omits `derive_more`'s `Display` and
+`Error` derives so extraction needs no third-party dependencies. The
+infallible `eligible` predicate is private in Rust but still selected for
+translation.
 
 Extraction runs `charon cargo` on the library with the distributed sysroot
 and Aeneas preset. Charon reads `start_from` in the fixture manifest to select
@@ -180,6 +186,13 @@ only accepts `workflow_dispatch`. GitHub normally requires a newly dispatched
 workflow on the [default branch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 `--ref` selects the revision; it cannot register the workflow. A missing
 workflow or a local pass is not a hosted run.
+
+On 2026-12-23, dispatch against `feat/fv-phase-one` at
+`e6d25d6b21ef24f6b398179f4fc23eb1a4bbf153` failed:
+`HTTP 404: workflow formal-verification.yml not found on the default branch`.
+The REST dispatch endpoint also returned `HTTP/2.0 404 Not Found`. No run
+was created. Merging into `formal-verification` alone won't register the
+workflow on the default branch (`main`).
 
 From the pushed `formal-verification` tip, dispatch and find the matching SHA:
 

@@ -1,5 +1,8 @@
 set working-directory := '../../tests/formal-verification'
 
+_offline := 'env -u CI GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL='
+_lake_build := _offline + ' lake --no-cache --wfail build'
+
 _pins:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -79,7 +82,7 @@ _ready: _pins
 # Compile the NeoPrism Lean library offline after setup
 build: _ready
     @echo '==> Build Lean library against the provisioned backend'
-    env -u CI GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL= lake --no-cache --wfail build
+    {{_lake_build}}
 
 # Translate one Rust target and compile its Lean module offline
 extract target:
@@ -111,8 +114,7 @@ extract target:
     trap discard EXIT
     just verify::_ready
 
-    unset CI
-    export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=
+    export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never
 
     # Cargo manifest warnings and Aeneas external-definition warnings can exit 0.
     check_warnings() {
@@ -135,13 +137,14 @@ extract target:
     llbc="$PWD/artifacts/$target/${target//-/_}.llbc"
     (
         cd "$crate" || exit 1
-        RUST_LOG=warn charon cargo --sysroot default --preset=aeneas --error-on-warnings \
+        {{_offline}} RUST_LOG=warn charon cargo --sysroot default --preset=aeneas --error-on-warnings \
             "${charon_args[@]}" --dest-file "$llbc" -- --offline --lib "${cargo_args[@]}"
     ) 2>&1 | check_warnings cargo
     echo "==> Translate $target: LLBC → Aeneas → Lean"
-    aeneas -no-progress-bar -backend lean -warnings-as-errors -dest NeoPrism/Generated "$llbc" 2>&1 | check_warnings aeneas
+    {{_offline}} aeneas -no-progress-bar -backend lean -warnings-as-errors \
+        -dest NeoPrism/Generated "$llbc" 2>&1 | check_warnings aeneas
     echo "==> Build $target: Checks.$module"
-    lake --no-cache --wfail build "+Checks.$module"
+    {{_lake_build}} "+Checks.$module"
     trap - EXIT
 
 # Remove verification outputs, retaining the provisioned dependencies
@@ -151,7 +154,7 @@ clean:
 # Regenerate the fixture, prove exact results and check transitive axioms
 prove: (extract "fixture")
     @echo '==> Prove fixture refinement and check transitive axioms'
-    env -u CI GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL= lake --no-cache --wfail build +Checks.Integrity
+    {{_lake_build}} +Checks.Integrity
 
 # Rebuild both translations from source and check the fixture proof offline
 check: clean versions build
