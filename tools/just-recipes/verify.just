@@ -104,3 +104,7 @@ extract target:
 # Remove verification outputs, retaining the provisioned dependencies
 clean:
     rm -rf artifacts NeoPrism/Generated .lake/build fixture/target fixture/Cargo.lock
+
+# Regenerate the fixture, prove exact results and check transitive axioms
+prove: (extract "fixture")
+    env -u CI GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL= lake --no-cache --wfail build +Checks.Integrity

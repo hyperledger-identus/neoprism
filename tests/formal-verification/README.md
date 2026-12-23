@@ -324,3 +324,51 @@ nix develop --command bash -euc '
   nix build --no-link .#checks.aarch64-darwin.default .#neoprism-bin
 '
 ```
+
+## Fixture refinement (#425)
+
+After setup, run `just verify::prove` from the repository root. It runs
+`verify::extract fixture` first, then builds the proof and its integrity
+check offline. To force a full local rebuild, run `just verify::clean`
+beforehand. The default `verify::build` still works before extraction; it
+builds the specification but does not check refinement.
+
+[Lock.lean](NeoPrism/Lock.lean) defines the executable rules without importing
+the translation or backend. Each action names a target state. Missing and
+unauthorized actors get `Unauthorized` even if the lock is already in that
+state. For an authorized actor, requesting the current state gives
+`InvalidTransition`; otherwise the result is the exact target state.
+
+[Refinement.lean](Checks/Refinement.lean) maps the generated inputs to the
+model and its outcome back to Rust's application result. The theorem
+`NeoPrism.Refinement.transition_refines` splits on all 12 combinations of
+generated state, action and optional actor. The outer computation always
+equals `Aeneas.Std.Result.ok` of the specified result, including for an
+inner `Err`. This rules out modeled failure and divergence.
+
+[Integrity.lean](Checks/Integrity.lean) requires the full theorem type and
+uses `Lean.collectAxioms` to report and enforce its transitive dependencies.
+Only propositional extensionality (`propext`), classical choice
+(`Classical.choice`) and quotient soundness (`Quot.sound`) are allowed.
+Neither fixture nor backend axioms are allowed. This also rejects
+`sorryAx` from `sorry` or `admit`, even in a helper. Unfinished goals and
+build warnings fail the recipe.
+
+The Lean kernel checks the proof term against the Lean definitions. We trust
+the kernel and the above foundations, human review of the specification and
+mappings, the Rust compiler, Charon extraction, Aeneas translation and the
+backend models of computation and Rust types. The proof does not establish
+that these tools preserve Rust semantics or that PRISM is correct.
+
+On x86_64-linux, the clean build and proof passed under `unshare -Urn`.
+With `lake serve`, hovering over `transition_refines` showed its full type,
+Go to Definition reached both `fixture.transition` and `Lock.transition`,
+and the goal after `by` closed after `simp`. The integrity check reported
+exactly the three foundations above. To inspect them independently after
+running the recipe, use a Lean buffer in this workspace:
+
+```lean
+import Checks.Refinement
+
+#print axioms NeoPrism.Refinement.transition_refines
+```
