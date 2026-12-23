@@ -1,0 +1,16 @@
+name: Formal verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the formal-verification branch
+        run: |
+          echo "::error::Select the formal-verification branch to run formal verification."
+          exit 1
