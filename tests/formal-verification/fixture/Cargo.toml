@@ -1,0 +1,13 @@
+[package]
+name    = "fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints.rust]
+warnings = "deny"
+
+[package.metadata.charon]
+start_from = [ "crate::transition", "crate::eligible" ]
+
+[workspace]

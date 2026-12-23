@@ -35,6 +35,46 @@ their dependencies from the binary cache. Compressed downloads go in
 `.lake/mathlib-cache` unless you set `MATHLIB_CACHE_DIR`. Build uses the
 unpacked modules, disables Lake cache downloads and blocks Git transports.
 
+### Cargo fixture
+
+After setup and the initial build, run these from the repository root, offline:
+
+```bash
+cargo test --offline --manifest-path tests/formal-verification/fixture/Cargo.toml
+just verify::extract fixture
+```
+
+The [fixture](fixture/src/lib.rs) is a dependency-free lock, **not PRISM
+logic**. Its [manifest](fixture/Cargo.toml) starts its own Cargo workspace;
+the root `cargo test` does not exercise it. The tests cover all 12 combinations
+of two states, two actions and three actor cases. Missing and unauthorized
+actors always get `Unauthorized`, even for redundant actions. An authorized
+actor can change the state; repeating an action yields `InvalidTransition`.
+
+Extraction runs `charon cargo` on the library with the distributed sysroot
+and Aeneas preset. Charon reads `start_from` in the fixture manifest to select
+`eligible` and `transition` and follow their dependencies. Aeneas translates
+`artifacts/fixture/fixture.llbc` into `NeoPrism/Generated/Fixture.lean`. Lake
+builds [Checks.Fixture](Checks/Fixture.lean), which imports the translation.
+This explicit target is separate from the default build so a fresh checkout
+can build the backend without generated sources.
+
+The check requires both signatures and transparent definitions. It rejects
+axioms in their dependencies other than Lean's `propext`, `Classical.choice`
+and `Quot.sound`, including any use of `sorryAx`. This checks extraction,
+not agreement with a specification. Rust, Charon, Aeneas and Lake warnings
+fail extraction. Cargo manifest warnings and Aeneas's unknown-external warning
+can exit successfully even with strict settings, so the recipe also checks
+their diagnostic prefixes. No emitted warnings are waived. Aeneas itself
+disables several style, naming and unused-variable linters in its output;
+leave the generated settings alone.
+
+Re-extract after Rust changes. The recipe removes the previous fixture
+translation before checking prerequisites and discards partial outputs on
+failure. `just verify::clean` removes generated Lean, intermediates, local
+Lake build output and the fixture's Cargo outputs, not the provisioned
+dependencies or repository Cargo target. You can rebuild offline after cleaning.
+
 ### Interactive checks
 
 Start your editor from the shell, opening `tests/formal-verification` as the
@@ -44,6 +84,20 @@ needed. Open [BackendSmoke.lean](NeoPrism/BackendSmoke.lean): `import Aeneas`
 should resolve, hovering over `Result.fail` should show its type and the proof
 should close. Add `example : Bool := (5 : Nat)` on a new line and undo the
 edit to see a type error appear and clear.
+
+After extraction open [Checks/Fixture.lean](Checks/Fixture.lean). Hover over
+`transition` and use Go to Definition to open the generated body. Follow
+`eligible` there to see how `Option<&Actor>` becomes `Option Actor`. The outer
+`Aeneas.Std.Result` models computation; Rust's success and rejection values
+are in the inner `Aeneas.Std.core.result.Result`. To inspect from a separate
+Lean buffer, use:
+
+```lean
+import NeoPrism.Generated.Fixture
+
+#print fixture.eligible
+#print fixture.transition
+```
 
 ### Source boundaries
 
@@ -192,6 +246,18 @@ afterwards.
    here until retested; don't silently skip it or retain a second compiler.
 
 ## Validation
+
+### Cargo fixture (#424)
+
+After online setup, the initial build, Rust tests and extraction passed on
+x86_64-linux with each command prefixed by `unshare -Urn`. With the same
+isolation, `lake serve` returned hover information and resolved Go to
+Definition for both functions. Re-extracting without a temporary Rust entry
+point made its Lean name unresolvable while both required functions remained
+available. Missing or opaque targets, Rust, Cargo and Lean warnings and a pin
+mismatch each failed extraction without leaving an importable fixture.
+Cleaning preserved a sentinel in the root `target/` and the next offline
+build succeeded.
 
 ### Lean workspace (#423)
 

@@ -8,3 +8,7 @@ path = ".lake/aeneas"
 [[lean_lib]]
 name  = "NeoPrism"
 globs = [ "NeoPrism.+" ]
+
+# Explicit extraction checks, not required for the initial backend build.
+[[lean_lib]]
+name = "Checks"

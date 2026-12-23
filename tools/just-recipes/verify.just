@@ -44,13 +44,63 @@ setup: _pins
     lake env "$loader" .lake/packages/mathlib/.lake/build/bin/cache get "${modules[@]}"
     printf '%s\n' "$AENEAS_LEAN_BACKEND" > .lake/aeneas/.source
 
-# Compile all verification modules offline after setup
-build: _pins
+_ready: _pins
     #!/usr/bin/env bash
     set -euo pipefail
     if ! grep -Fxqs "$AENEAS_LEAN_BACKEND" .lake/aeneas/.source; then
         echo "run just verify::setup for the current Aeneas backend first" >&2
         exit 1
     fi
+
+# Compile the NeoPrism Lean library offline after setup
+build: _ready
+    env -u CI GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL= lake --no-cache --wfail build
+
+# Translate one Rust target and compile its Lean module offline
+extract target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{quote(target)}}
+    case $target in
+        fixture) ;;
+        *) echo "unknown verification target: $target" >&2; exit 1 ;;
+    esac
+
+    # Invalidate the previous translation even if the setup check fails.
+    discard() {
+        rm -rf artifacts/fixture
+        rm -f NeoPrism/Generated/Fixture.lean .lake/build/{ir,lib/lean}/{NeoPrism/Generated,Checks}/Fixture.*
+    }
+    discard
+    trap discard EXIT
+    just verify::_ready
+
     unset CI
-    GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL= lake --no-cache build
+    export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=
+
+    # Cargo manifest warnings and Aeneas external-definition warnings can exit 0.
+    check_warnings() {
+        local line failed=0
+        while IFS= read -r line; do
+            printf '%s\n' "$line"
+            case $line in
+                warning:*|'['*Warn*'] '*) failed=1 ;;
+            esac
+        done
+        return "$failed"
+    }
+
+    mkdir -p artifacts/fixture NeoPrism/Generated
+    llbc="$PWD/artifacts/fixture/fixture.llbc"
+    (
+        cd fixture || exit 1
+        RUST_LOG=warn charon cargo --sysroot default --preset=aeneas --error-on-warnings \
+            --dest-file "$llbc" -- --offline --lib
+    ) 2>&1 | check_warnings
+    aeneas -no-progress-bar -backend lean -warnings-as-errors -dest NeoPrism/Generated "$llbc" 2>&1 | check_warnings
+    lake --no-cache --wfail build +Checks.Fixture
+    trap - EXIT
+
+# Remove verification outputs, retaining the provisioned dependencies
+clean:
+    rm -rf artifacts NeoPrism/Generated .lake/build fixture/target fixture/Cargo.lock
