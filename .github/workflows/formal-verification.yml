@@ -1,0 +1,51 @@
+name: Formal verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the dispatched revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Record revision and make room for Nix and Lake
+        run: |
+          git log -1 --format='%H %s'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+          echo "CARGO_HOME=$RUNNER_TEMP/fv-cargo" >> "$GITHUB_ENV"
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Provision the default shell and verification dependencies online
+        run: |
+          nix --version
+          nix develop --command just verify::setup
+          df -h /
+
+      - name: Verify offline in a new network namespace
+        run: |
+          echo "Runner network: $(readlink /proc/self/ns/net)"
+          # Ubuntu may restrict unprivileged user namespaces. Drop privileges before running Nix.
+          sudo -n unshare --net --setgid="$(id -g)" --setuid="$(id -u)" \
+            env HOME="$HOME" PATH="$PATH" CARGO_HOME="$CARGO_HOME" CI=true \
+            nix develop --offline --command bash -euc '
+              echo "Verification network: $(readlink /proc/self/ns/net)"
+              ip -brief link
+              ip route
+              exec just verify::check
+            '
+          git diff --exit-code

@@ -19,8 +19,30 @@ _pins:
         exit 1
     fi
 
+# Report the tools actually on PATH and require the reviewed release set
+versions:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${VERIFICATION_BIN_PATH:?enter nix develop on x86_64-linux}"
+    check_version() {
+        local actual expected
+        actual=$("$@")
+        printf '%s: %s\n' "$1" "$actual"
+        expected=$(PATH="$VERIFICATION_BIN_PATH" "$@")
+        if [[ $actual != "$expected" ]]; then
+            echo "expected $expected; re-enter nix develop on x86_64-linux" >&2
+            exit 1
+        fi
+    }
+    check_version rustc -Vv
+    check_version cargo --version
+    check_version charon version
+    check_version aeneas -version
+    check_version lean --version
+    check_version lake --version
+
 # Provision the pinned backend and production probe dependencies
-setup: _pins
+setup: versions _pins
     #!/usr/bin/env bash
     set -euo pipefail
     # The backend lakefile disables precompiled modules under CI; use the release settings.
@@ -56,6 +78,7 @@ _ready: _pins
 
 # Compile the NeoPrism Lean library offline after setup
 build: _ready
+    @echo '==> Build Lean library against the provisioned backend'
     env -u CI GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL= lake --no-cache --wfail build
 
 # Translate one Rust target and compile its Lean module offline
@@ -107,6 +130,7 @@ extract target:
         return "$failed"
     }
 
+    echo "==> Extract $target: Cargo → Charon → LLBC"
     mkdir -p "artifacts/$target" NeoPrism/Generated
     llbc="$PWD/artifacts/$target/${target//-/_}.llbc"
     (
@@ -114,7 +138,9 @@ extract target:
         RUST_LOG=warn charon cargo --sysroot default --preset=aeneas --error-on-warnings \
             "${charon_args[@]}" --dest-file "$llbc" -- --offline --lib "${cargo_args[@]}"
     ) 2>&1 | check_warnings cargo
+    echo "==> Translate $target: LLBC → Aeneas → Lean"
     aeneas -no-progress-bar -backend lean -warnings-as-errors -dest NeoPrism/Generated "$llbc" 2>&1 | check_warnings aeneas
+    echo "==> Build $target: Checks.$module"
     lake --no-cache --wfail build "+Checks.$module"
     trap - EXIT
 
@@ -124,4 +150,16 @@ clean:
 
 # Regenerate the fixture, prove exact results and check transitive axioms
 prove: (extract "fixture")
+    @echo '==> Prove fixture refinement and check transitive axioms'
     env -u CI GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL= lake --no-cache --wfail build +Checks.Integrity
+
+# Rebuild both translations from source and check the fixture proof offline
+check: clean versions build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Never reuse compiled Rust from a previous check or the repository target.
+    export CARGO_TARGET_DIR="$PWD/artifacts/target" CARGO_BUILD_BUILD_DIR="$PWD/artifacts/target"
+    echo '==> Test Rust fixture'
+    cargo test --offline --manifest-path fixture/Cargo.toml
+    just verify::prove
+    just verify::extract did-prism

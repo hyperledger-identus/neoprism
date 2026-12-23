@@ -2,6 +2,7 @@
   autoPatchelfHook,
   curl,
   fetchurl,
+  lib,
   patchelf,
   rust,
   stdenv,
@@ -68,5 +69,11 @@ in
     AENEAS_LEAN_BACKEND = "${aeneas}/lean";
     AENEAS_REV = aeneasRev;
     CHARON_TOOLCHAIN_IS_IN_PATH = "1";
+    # Compare PATH tools with the pinned releases without duplicating version strings.
+    VERIFICATION_BIN_PATH = lib.makeBinPath [
+      rust
+      aeneas
+      lean
+    ];
   };
 }

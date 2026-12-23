@@ -1,36 +1,40 @@
 # Formal verification: Rust-to-Lean toolchain
 
-On **x86_64-linux**, enter `nix develop` from the repository root. The default
-shell provides Rust, Charon, Aeneas, Lean and Lake; no rustup, elan or second
-shell is needed. Nix fetches the [pinned releases](../../nix/devShells/verification.nix)
-on first use. Shell startup, ordinary builds and tests do not provision Lake
-dependencies or run verification. The **aarch64-darwin** shell supports
-ordinary development only.
-
-NeoPRISM and Charon need the same **nightly**, not just the same Rust version:
-`charon-driver` loads a specific `librustc_driver`. The 2026-09-02 nightly
-couldn't provide `librustc_driver-a0f7070336ff7044.so`. This smoke test checks
-the translation pipeline, not PRISM correctness.
-
-## Lean workspace
-
-From the repository root in the Linux shell:
+On **x86_64-linux** with Nix flakes enabled, start at the repository root:
 
 ```bash
-just verify::setup   # online, once per checkout or toolchain change
-just verify::build   # can now disconnect
+nix develop          # default shell; no rustup or elan needed
+just verify::setup   # online, once per checkout or dependency change
+just verify::check   # offline; repeat after source changes
 ```
+
+`check` discards previous translations and local builds, verifies the tools
+against the [Nix pins](../../nix/devShells/verification.nix), builds the Lean
+library and runs the Rust fixture tests. It translates both targets through
+Cargo → Charon → LLBC → Aeneas → Lean, using a fresh Cargo target under
+`artifacts/` rather than the workspace target. It stops at the first failure.
+
+- The [fixture proof](#fixture-refinement-425) checks exact results for all
+  modeled inputs and enforces the theorem type and axiom allowlist.
+- The [production probe](#production-probe-426) must translate and compile
+  `Paginated::total_pages`. This is **not a proof of PRISM correctness**.
+
+Shell startup, ordinary builds, `just test` and `just check` do not provision
+Lake dependencies or run verification. The **aarch64-darwin** shell supports
+ordinary development only.
+
+## Lean workspace
 
 The single Lake project is `tests/formal-verification`. Setup copies the Nix
 backend to a writable `.lake/aeneas`, lets Lake fetch the committed revisions
 into `.lake/packages`, then builds the Mathlib cache client and runs it with
 the Nix dynamic loader. Mathlib is inherited from Aeneas, not a second direct
-dependency. Both recipes check the toolchain and manifest against the shell's
-Lean and backend. They unset `CI` locally so Aeneas uses the release's
+dependency. Setup and check verify the toolchain and manifest against the
+shell's Lean and backend. They unset `CI` locally so Aeneas uses the release's
 precompiled modules instead of rebuilding them with different settings.
 
-Allow about **3 GiB** free in the checkout for Lake, in addition to the Nix
-shell and Rust builds. Setup fetches only the backend's Mathlib imports and
+Allow about **4 GiB** for Lake and Cargo in addition to the Nix shell
+(about 11 GiB installed). Setup fetches only the backend's Mathlib imports and
 their dependencies from the binary cache. Compressed downloads go in
 `.lake/mathlib-cache` unless you set `MATHLIB_CACHE_DIR`. Build uses the
 unpacked modules, disables Lake cache downloads and blocks Git transports.
@@ -82,7 +86,7 @@ and discarded its outputs without removing the fixture.
 
 ### Cargo fixture
 
-After setup and the initial build, run these from the repository root, offline:
+To run just the fixture tests and extraction after setup, use:
 
 ```bash
 cargo test --offline --manifest-path tests/formal-verification/fixture/Cargo.toml
@@ -169,16 +173,40 @@ global Git rewrites. Check GitHub and Mathlib cache connectivity on failures.
 Don't run a bare `lake update` to fix a pin mismatch: re-enter the pinned
 shell and check the tracked files first.
 
-## Inspect the Linux shell
+## Manual GitHub Actions (#427)
+
+**Hosted evidence pending.** The [workflow](../../.github/workflows/formal-verification.yml)
+only accepts `workflow_dispatch`. GitHub normally requires a newly dispatched
+workflow on the [default branch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+`--ref` selects the revision; it cannot register the workflow. A missing
+workflow or a local pass is not a hosted run.
+
+From the pushed `formal-verification` tip, dispatch and find the matching SHA:
 
 ```bash
-rustc -Vv
+gh workflow run formal-verification.yml --ref formal-verification
+gh run list --workflow formal-verification.yml --event workflow_dispatch \
+  --branch formal-verification --commit "$(git rev-parse HEAD)" \
+  --json databaseId,headSha,status,url
+```
+
+Use `gh run watch RUN_ID --exit-status` and `gh run view RUN_ID --log`.
+Record the successful URL and SHA here. Provisioning logs the revision and
+versions. Ubuntu's user namespace restrictions can block `unshare -Urn`, so
+the job uses `sudo unshare --net`, drops privileges and re-enters the shell
+with `nix develop --offline`. Compare the network namespace IDs and check
+for only a down loopback interface and no routes. Isolation failure stops the
+job. The last stage heading identifies extraction, translation, build or proof
+failures; rerun the corresponding recipe locally for details.
+
+## Inspect the Linux shell
+
+NeoPRISM and Charon need the same **nightly**, not just the same Rust version:
+`charon-driver` loads a specific `librustc_driver`.
+
+```bash
+just verify::versions
 rustc --print sysroot
-cargo -V
-charon version
-aeneas -version
-lean --version
-lake --version
 printf '%s\n' "$AENEAS_REV" "$AENEAS_LEAN_BACKEND"
 for exe in rustc charon-driver; do
   ldd "$(command -v "$exe")" | grep librustc_driver
@@ -208,7 +236,8 @@ release, including its compiled modules, toolchain and Lake manifest.
   `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`, as required by the backend's
   `lean-toolchain` and `lake-manifest.json`. Compiled Lean imports are version-specific.
 
-## Disposable smoke test
+<details>
+<summary>Disposable smoke test for toolchain upgrades</summary>
 
 Run this in the Linux shell with network access and a few GiB free in
 `TMPDIR`. Copy the backend so Lake can write to it. Fetch the manifest's
@@ -258,6 +287,8 @@ Success produces a fresh `smoke.llbc`, `Smoke.lean` with `def invert`, and
 `Smoke.olean` under `$work/smoke`. Discard the printed temporary directory
 afterwards.
 
+</details>
+
 ## Upgrades
 
 1. Start with the newest [Aeneas release](https://github.com/AeneasVerif/aeneas/releases).
@@ -280,7 +311,7 @@ afterwards.
    GIT_CONFIG_GLOBAL=/dev/null MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
    jq . lake-manifest.json > .lake/manifest && mv .lake/manifest lake-manifest.json
    just verify::setup
-   just verify::build
+   just verify::check
    ```
 
    Review and commit the toolchain and manifest changes. Repeat the repository
@@ -291,6 +322,15 @@ afterwards.
    here until retested; don't silently skip it or retain a second compiler.
 
 ## Validation
+
+On x86_64-linux, after provisioning an empty Cargo cache and `.lake`, the
+full check passed under `unshare -Urn just verify::check`. Running it again
+rebuilt both translations, the Rust tests, the proof and its integrity check.
+The network namespace had only loopback (down) and no routes. This is local
+evidence, not the hosted dispatch.
+
+<details>
+<summary>Earlier component and platform checks</summary>
 
 ### Cargo fixture (#424)
 
@@ -369,6 +409,8 @@ nix develop --command bash -euc '
   nix build --no-link .#checks.aarch64-darwin.default .#neoprism-bin
 '
 ```
+
+</details>
 
 ## Fixture refinement (#425)
 
