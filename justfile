@@ -1,4 +1,5 @@
 mod e2e 'tools/just-recipes/e2e.just'
+mod verify 'tools/just-recipes/verify.just'
 mod tools 'tools/just-recipes/tools.just'
 mod release 'tools/just-recipes/release.just'
 mod embedded-wallet 'tools/just-recipes/embedded-wallet.just'
@@ -81,7 +82,7 @@ format: tools::format
     find . -name '*.nix' -type f -exec sh -c 'echo "  → {}" && nixfmt {}' \;
 
     echo "Formatting TOML files..."
-    find . -name '*.toml' -type f -exec sh -c 'echo "  → {}" && taplo format {}' \;
+    find . -name .lake -prune -o -name '*.toml' -type f -exec sh -c 'echo "  → {}" && taplo format {}' \;
 
     echo "Formatting Rust files..."
     cargo fmt
@@ -118,6 +119,7 @@ lint-text:
     sh_files=$(find . -name "*.sh" \
       -not -path "*/node_modules/*" \
       -not -path "*/.git/*" \
+      -not -path "*/.lake/*" \
       -not -path "*/target/*")
     if [[ -n "$sh_files" ]]; then
       echo "$sh_files" | xargs shellcheck --severity=warning || EXIT_CODE=$?

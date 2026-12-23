@@ -39,6 +39,7 @@ rules:
 
 ignore: |
   target/
+  .lake/
   node_modules/
   .claude/
   # Vendored Cardano configs with non-standard colon alignment

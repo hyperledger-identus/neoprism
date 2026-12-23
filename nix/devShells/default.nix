@@ -5,6 +5,8 @@
     let
       inherit (neoprismLib.rustTools) rust;
       inherit (neoprismLib.pythonTools) pythonEnv;
+      withVerification = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
+      verification = pkgs.callPackage ./verification.nix { inherit rust; };
     in
     {
       devShells.default = pkgs.mkShell {
@@ -56,6 +58,9 @@
           metals
           sbt
         ];
+
+        nativeBuildInputs = pkgs.lib.optionals withVerification verification.packages;
+        env = pkgs.lib.optionalAttrs withVerification verification.env;
 
         shellHook = ''
           # Python-based tools can propagate a different interpreter ahead of
