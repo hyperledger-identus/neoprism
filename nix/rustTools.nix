@@ -1,9 +1,8 @@
 { rust-bin, rust-overlay }:
 
 let
-  # NeoPRISM still needs nightly for lazybe and error_reporter. Keep the beta
-  # beyond sdk-rust's Rust 1.98.1 floor so the git dependency can compile.
-  nightlyVersion = "2026-09-02";
+  # Charon links against this exact rustc_driver. See tests/formal-verification/README.md.
+  nightlyVersion = "2026-11-25";
   rustOverrideArgs = {
     extensions = [
       "rust-src"
