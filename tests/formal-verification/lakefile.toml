@@ -1,0 +1,10 @@
+name           = "neoprism"
+defaultTargets = [ "NeoPrism" ]
+
+[[require]]
+name = "aeneas"
+path = ".lake/aeneas"
+
+[[lean_lib]]
+name  = "NeoPrism"
+globs = [ "NeoPrism.+" ]

@@ -12,6 +12,64 @@ NeoPRISM and Charon need the same **nightly**, not just the same Rust version:
 couldn't provide `librustc_driver-a0f7070336ff7044.so`. This smoke test checks
 the translation pipeline, not PRISM correctness.
 
+## Lean workspace
+
+From the repository root in the Linux shell:
+
+```bash
+just verify::setup   # online, once per checkout or toolchain change
+just verify::build   # can now disconnect
+```
+
+The single Lake project is `tests/formal-verification`. Setup copies the Nix
+backend to a writable `.lake/aeneas`, lets Lake fetch the committed revisions
+into `.lake/packages`, then builds the Mathlib cache client and runs it with
+the Nix dynamic loader. Mathlib is inherited from Aeneas, not a second direct
+dependency. Both recipes check the toolchain and manifest against the shell's
+Lean and backend. They unset `CI` locally so Aeneas uses the release's
+precompiled modules instead of rebuilding them with different settings.
+
+Allow about **3 GiB** free in the checkout for Lake, in addition to the Nix
+shell and Rust builds. Setup fetches only the backend's Mathlib imports and
+their dependencies from the binary cache. Compressed downloads go in
+`.lake/mathlib-cache` unless you set `MATHLIB_CACHE_DIR`. Build uses the
+unpacked modules, disables Lake cache downloads and blocks Git transports.
+
+### Interactive checks
+
+Start your editor from the shell, opening `tests/formal-verification` as the
+workspace with the standard Lean 4 extension. For an LSP client, run
+`lake serve` there. No custom `LEAN_PATH` or repository editor settings are
+needed. Open [BackendSmoke.lean](NeoPrism/BackendSmoke.lean): `import Aeneas`
+should resolve, hovering over `Result.fail` should show its type and the proof
+should close. Add `example : Bool := (5 : Nat)` on a new line and undo the
+edit to see a type error appear and clear.
+
+### Source boundaries
+
+Lake builds every module below `NeoPrism/`, including newly generated sources.
+
+- Independent specifications use their own types, not generated types.
+  Model properties import only the specification.
+- Generated Lean goes under ignored `NeoPrism/Generated/`, e.g.
+  `NeoPrism/Generated/Smoke.lean` imports as `NeoPrism.Generated.Smoke`.
+  Never hand-edit or commit translations. Put LLBC and other intermediates in
+  ignored `artifacts/`, not alongside handwritten Lean.
+- Representation mappings import the specification and generated definitions.
+  Refinement uses those mappings to compare the two sides.
+  The backend smoke example checks the toolchain, not a model or refinement.
+
+### Recovery
+
+Rerun setup after interrupted downloads. It reuses the backend for the same
+Nix store path and existing caches. For damaged dependencies, stop the language
+server, delete `tests/formal-verification/.lake` and run setup online again.
+If using a shared compressed cache and suspect corruption, point
+`MATHLIB_CACHE_DIR` at a new directory. Setup uses public HTTPS URLs without
+global Git rewrites. Check GitHub and Mathlib cache connectivity on failures.
+Don't run a bare `lake update` to fix a pin mismatch: re-enter the pinned
+shell and check the tracked files first.
+
 ## Inspect the Linux shell
 
 ```bash
@@ -112,14 +170,49 @@ afterwards.
    the shared nightly in `nix/rustTools.nix` and the overlay in `flake.nix`
    and `flake.lock`. Re-enter `nix develop`: changing only `PATH` won't relink
    the driver. Inspect the versions and run the smoke test before adopting
-   the set together. Repeat the repository checks below; record hosts and
-   results here.
+   the set together. To refresh Lake pins, in `tests/formal-verification`:
+
+   ```bash
+   rm -rf .lake
+   mkdir .lake
+   cp -R "$AENEAS_LEAN_BACKEND" .lake/aeneas
+   chmod -R u+w .lake/aeneas
+   printf '%s\n' "$(<.lake/aeneas/lean-toolchain)" > lean-toolchain
+   GIT_CONFIG_GLOBAL=/dev/null MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
+   jq . lake-manifest.json > .lake/manifest && mv .lake/manifest lake-manifest.json
+   just verify::setup
+   just verify::build
+   ```
+
+   Review and commit the toolchain and manifest changes. Repeat the repository
+   checks below; record hosts and results here.
 3. If no release works with a necessary production upgrade, proceed with
    production. Open a tracking issue with the failed command, versions,
    upstream blocker and next release to retry. Mark verification blocked
    here until retested; don't silently skip it or retain a second compiler.
 
 ## Validation
+
+### Lean workspace (#423)
+
+On x86_64-linux we provisioned from an empty `.lake` in the default shell
+(1,508 cache entries, about 2.3 GiB total). With networking disabled, setup
+ran again with no downloads, the first build compiled `NeoPrism.BackendSmoke`,
+and `lake serve` returned hover information and published then cleared the
+expected type error. Copying the disposable smoke output into
+`NeoPrism/Generated/Smoke.lean` also compiled on the next build without
+editing the Lake configuration. On hosts allowing user/network namespaces,
+reproduce the offline boundary **after** entering the shell and running setup:
+
+```bash
+unshare -Urn just verify::setup
+unshare -Urn just verify::build
+```
+
+`unshare` is a host test tool, not required by the recipes. A disconnected
+runner can use the recipes directly. The first setup still needs the network.
+Separately, `just init`, `just build` and `just test` passed with an empty
+`.lake` and left it empty.
 
 ### Default shell (#422)
 
