@@ -35,6 +35,51 @@ their dependencies from the binary cache. Compressed downloads go in
 `.lake/mathlib-cache` unless you set `MATHLIB_CACHE_DIR`. Build uses the
 unpacked modules, disables Lake cache downloads and blocks Git transports.
 
+### Production probe (#426)
+
+**Success on x86_64-linux; blocker path not applicable.** After setup, run
+`just verify::extract did-prism` offline from the root. This translates the
+existing [`Paginated::total_pages`](../../lib/did-prism/src/utils/paging.rs)
+without changing the library. It tests Cargo integration, not pagination or
+PRISM correctness.
+
+Setup runs `cargo tree --locked -p identus-did-prism --edges normal,build`
+to fetch the host dependencies into Cargo's cache. Cargo still resolves the
+workspace's Git sources. Keep the same `CARGO_HOME` and rerun setup online
+if the lockfile changes or the cache is missing.
+
+- Charon builds `--locked --offline --lib -p identus-did-prism` with the
+  default features (empty, no `openapi`), including Apollo, DID Core and the
+  pinned SDK dependencies. The real [build script](../../lib/did-prism/build.rs)
+  generates Rust bindings for all five protobuf schemas. No node or tests
+  are built.
+- With the distributed sysroot and Aeneas preset, Charon starts only at
+  `crate::utils::paging::Paginated::total_pages`. No explicit exclusions or
+  opacity overrides are needed. The translation includes `Paginated<T>` and
+  uses Aeneas's models of `Vec` and `u32::div_ceil`; it does not translate
+  the unrelated protobuf, DID or cryptographic code.
+- The only reviewed warnings are Cargo's unused workspace dependency
+  `graphql_client` and unused `workspace.package.license`. Neither affects
+  this library. The recipe prints and accepts only those exact messages and
+  their two-warning summary during the production Cargo step.
+
+The probe regenerates `artifacts/did-prism/did_prism.llbc` and
+`NeoPrism/Generated/DidPrism.lean`. [Checks.DidPrism](Checks/DidPrism.lean)
+imports the method, checks its type and rejects opaque declarations. To
+inspect the body in Lean:
+
+```lean
+import NeoPrism.Generated.DidPrism
+
+#print identus_did_prism.utils.paging.Paginated.total_pages
+```
+
+Starting with an empty Cargo cache, we provisioned online, then extracted
+and compiled with `unshare -Urn` and a fresh Cargo target directory. A missing
+selector failed in Charon and an opaque translation failed the Lean check.
+A missing dependency cache and an extra Cargo warning each failed the probe
+and discarded its outputs without removing the fixture.
+
 ### Cargo fixture
 
 After setup and the initial build, run these from the repository root, offline:
