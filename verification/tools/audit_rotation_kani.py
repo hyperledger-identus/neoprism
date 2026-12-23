@@ -22,5 +22,5 @@ def check_claim(driver: Path) -> None:
             ROOT / "tools/rotation.py",
         ]
     )
-    if claim != "bf4aadbb529a5d2885f1b88d53be3d5649aaaf95451202e01e972f8dd70b5372":
+    if claim != "c9872f33ec172c1346fd4396a255bf7e9a487d134aa62f055bc96edce809af2e":
         raise Gap("unreviewed ROT.ATOMIC harness or spec; review bindings and domain")
