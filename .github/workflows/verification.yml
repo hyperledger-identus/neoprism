@@ -1,0 +1,57 @@
+name: Verify production eligibility (Aeneas)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  eligibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: false
+          set_as_trusted_user: false
+
+      - name: Prove AUTH.ROLE against production Rust
+        id: proof
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          out=target/verification/ci
+          mkdir -p "$out"
+          revision=$(git rev-parse HEAD)
+          printf '%s\n' "$revision" > "$out/revision.txt"
+          test "$revision" = "$GITHUB_SHA"
+          nix --version > "$out/nix-version.txt"
+          # Use the locked Just without downloading the full application dev shell.
+          status=0
+          nix shell --inputs-from ./verification nixpkgs#just --command just verify::aeneas --keep \
+            > "$out/evidence.json" 2> "$out/diagnostics.log" || status=$?
+          printf '%s\n' "$status" > "$out/proof-exit-code.txt"
+          audit=0
+          nix shell --inputs-from ./verification nixpkgs#just --command just verify::audit --evidence "$out/evidence.json" \
+            > "$out/audit.json" 2> "$out/audit-diagnostics.log" || audit=$?
+          printf '%s\n' "$audit" > "$out/audit-exit-code.txt"
+          if [ "$status" -eq 0 ]; then status=$audit; fi
+          printf '%s\n' "$status" > "$out/exit-code.txt"
+          exit "$status"
+
+      - name: Preserve evidence and generated modules, not the Lake cache
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eligibility-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.proof.outcome }}
+          path: |
+            target/verification/ci/
+            target/verification/eligibility.*/
+          if-no-files-found: error
+          retention-days: 14

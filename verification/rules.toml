@@ -1,0 +1,224 @@
+# Clause numbers are inclusive source lines in these exact documents.
+[sources.method]
+url   = "https://github.com/input-output-hk/prism-did-method-spec/blob/fdd9007e23dc08d94d1a2b66b2dc26d1db499422/w3c-spec/PRISM-method.md"
+scope = "V1 method baseline, not a W3C Recommendation"
+
+[sources.vdr]
+url   = "https://github.com/hyperledger-identus/prism-vdr-driver/blob/1b54d002e4a272e0e340c3812eea5e1bc0a31f85/prism-vdr-specification.md"
+scope = "draft storage extension, not a ratified amendment"
+
+[[rules]]
+id = "AUTH.ROLE"
+target = "eligibility"
+clauses = [
+  "method:222-252,287-298,345-362 (operation domain and usages)",
+  "method:617-636,639-647,712-725,727-738 (create, update, deactivate, version update)",
+  "vdr:88-96,148-154,437-477,556-568 (SSI, storage and VDR_KEY)",
+  "vdr:196-213,656-696 (validation and storage schema)",
+]
+requirement = """
+Only MASTER_KEY (1) qualifies for the four method operations. Only VDR_KEY (8)
+qualifies for storage create, update and deactivate. Reject crossed roles and
+all other parsed purposes. Eligibility does not imply authorization."""
+ambiguity = """
+The draft conditions owner/key validation on E-7-1 and its schema comments
+mention an issuing key. We apply the purpose-8 profile to all three storage
+kinds, not a claim about ownerless events. SYSTEM_UPDATE_DID is TBD in the
+method (23-26); master eligibility does not establish system authority."""
+domain = "Every parsed key usage (8) and operation class (2)"
+assumptions = [
+  "Typed inputs only; unknown usages and unsupported operation kinds are not represented.",
+  "Operation classification and mapping PublicKeyData to KeyUsage are separate adapter obligations.",
+]
+production = [
+  "did::operation::KeyUsage",
+  "protocol::kernel::OperationClass",
+  "protocol::kernel::is_eligible",
+  "protocol::v1::V1Processor::check_signature_with",
+]
+spec = "Prism.eligible"
+theorems = [ "Prism.eligible_positive", "Prism.eligible_negative" ]
+refinement = "Prism.Refinement.eligible_refines"
+obligation = "Terminate without modeled failure and return exactly the specification Boolean."
+tests = [
+  "authorization::published_operations_check_usage_before_signature_and_dispatch",
+  "ssi_operation_parse::key_usage_parse_all_variants",
+]
+
+[[rules]]
+id = "AUTH.SIGNED"
+target = "authorization"
+clauses = [
+  "method:28-31,222-252,287-298,365-369 (kinds, key, message and signature)",
+  "method:617-636,639-647,712-725,727-738 (candidate vs live pre-state signer)",
+  "method:371-382,398-409 (unsigned unpublished initialization)",
+  "vdr:23-43,88-96,148-154,196-213,437-477,556-568,656-696 (storage profile)",
+]
+requirement = """
+The named key must exist, be live, satisfy AUTH.ROLE for this operation and
+verify the signature on the inner operation. Classify create/update/deactivate
+DID and version update as method operations, create/update/deactivate storage
+as storage. Use candidate keys at published initialization, pre-state keys
+thereafter. Unsigned long-form initialization is not publication."""
+ambiguity = """
+Inherit AUTH.ROLE profile and version limitations. Present means unrevoked.
+Error precedence is a production compatibility check, not a method mandate."""
+domain = "Optional selected key (8 usages, live/revoked), optional operation (7 kinds), arbitrary key, message and signature values"
+assumptions = [
+  "Starts after ID parsing and lookup; candidate/pre-state choice, routing, key material, usage and revocation conversion are adapter obligations.",
+  "Typed Kind to class is covered. Protobuf oneof to Kind, absent payload mapping and error translation are not.",
+  "Total verification predicate on selected key, message and signature. Production adapter uses re-encoded PrismOperation, not necessarily original wire bytes; codec and crypto unproved.",
+]
+production = [
+  "protocol::authorization::authorize",
+  "protocol::kernel::is_eligible",
+  "protocol::v1::V1Processor::check_signature_with",
+]
+spec = "Prism.authorized"
+theorems = [ "Prism.authorized_iff" ]
+refinement = "Prism.Refinement.authorize_refines"
+obligation = "Return without modeled failure or divergence and agree on both acceptance and rejection."
+tests = [
+  "authorization::only_initial_publication_uses_candidate_keys",
+  "authorization::published_operations_check_usage_before_signature_and_dispatch",
+  "authorization_tests::checks_signer_before_payload_and_skips_verification_on_rejection",
+  "authorization_tests::verifies_once_with_selected_key_reencoded_operation_and_original_signature",
+]
+
+[[rules]]
+id = "ROT.INPUT"
+target = "rotation"
+clauses = [
+  "method:338,345-362,413-435,469-486,641-645 (target, head, action list, keys, signature)",
+  "vdr:114-118 (SSI validation)",
+]
+requirement = """
+Apply AUTH.SIGNED to the update using a live pre-state master, not a key
+added by this update. Require the correct DID, current successful inner
+operation hash and nonempty well-constructed action list."""
+ambiguity = """
+The processor checks the head but relies on routing for the target. Parsing
+checks raw nonemptiness then drops unset action oneofs, potentially leaving
+no actions. Preserve that behavior, not a method interpretation."""
+production = [
+  "protocol::OperationProcessingContext<Published>::process",
+  "protocol::v1::V1Processor::update_did",
+  "did::operation::UpdateDidOperation::parse",
+]
+spec = "Prism.Rotation.published"
+tests = [ "authorization::only_initial_publication_uses_candidate_keys" ]
+
+[[rules]]
+id = "ROT.ORDER"
+target = "rotation"
+clauses = [ "method:581-595,645-648,658-672 (map, ordered actions, key timestamps)" ]
+requirement = """
+Process in list order. Add records the key and addition time. Remove requires
+an existing live key; record its revocation time without deleting the key.
+Missing and already revoked are distinct Rust errors, not method diagnostics."""
+production = [ "protocol::rotation::update", "protocol::rotation::apply" ]
+spec = "Prism.Rotation.applyAction"
+tests = [ "rotation_tests::ordered_actions", "rotation_tests::late_failure" ]
+
+[[rules]]
+id = "ROT.ID"
+target = "rotation"
+clauses = [ "method:581-595,658-672 (association and revocation)" ]
+requirement = """
+An added ID must be fresh, including within this batch. Interpret association
+as membership even after revocation: remove then add with the same ID fails."""
+production = [ "protocol::rotation::apply" ]
+spec = "Prism.Rotation.applyAction"
+tests = [ "rotation_tests::reserved_id", "rotation_tests::ordered_actions" ]
+
+[[rules]]
+id = "ROT.FINAL"
+target = "rotation"
+clauses = [ "method:645-654 (postconditions)" ]
+requirement = """
+Require at least one live master after all actions, not necessarily between
+them. Removing the sole master then adding a fresh master can succeed;
+replacing it with only a non-master cannot."""
+production = [ "protocol::rotation::validate" ]
+spec = "Prism.Rotation.valid"
+tests = [ "rotation_tests::replace_last_master", "rotation_tests::non_master_replacement" ]
+
+[[rules]]
+id = "ROT.LIMIT"
+target = "rotation"
+clauses = [ "method:34-38,648-652 (50 active keys and 50 active services)" ]
+requirement = "Count active keys in the final candidate, including master and revocation usages."
+ambiguity = """
+The method profile counts active records; V1 compatibility counts all retained
+records, including revoked keys and services. Start with 50 live keys (sole
+master plus 49 issuing), remove that master then add a fresh master: method
+accepts (50 active), Rust rejects (51 retained). Counting VDR keys among
+public keys is an extension interpretation, not needed for this disagreement."""
+production = [
+  "did::operation::OperationParameters::v1",
+  "protocol::rotation::validate",
+  "protocol::v1::UpdateDidValidator::validate_services",
+]
+spec = "Prism.Rotation.valid"
+tests = [ "rotation::rotation_counts_retained_not_active_keys", "rotation_tests::retained_limit" ]
+
+[[rules]]
+id = "ROT.ATOMIC"
+target = "rotation"
+clauses = [
+  "method:575-579,641-654 (ignore failed update, continue, advance successful head)",
+  "vdr:212-213 (storage survives rotation)",
+]
+requirement = """
+Under ROT.INPUT, apply ROT.ORDER and ROT.ID. Check ROT.FINAL and ROT.LIMIT
+before committing. Any failure discards the entire candidate including the
+proposed head. Success installs the keys and inner operation hash together.
+Preserve unrelated records on either outcome."""
+domain = "Typed, ordered key-only V1 batches; separate retained compatibility from method active limits."
+assumptions = [
+  "The kernel starts after AUTH.SIGNED, routing, structural parsing and previous-head check. Codec, crypto and hash computation are outside.",
+  "The adapter must intern IDs injectively, include untouched and revoked records and all mentioned IDs, and project usage, material and timestamps faithfully.",
+  "Service validation, mixed batches, persistent map conversion, installation on success and resolver continuation are outside the kernel.",
+  "Allocation success and resource exhaustion are not modeled.",
+]
+production = [
+  "protocol::rotation::update",
+  "protocol::v1::rotation_adapter::key_only",
+  "protocol::v1::V1Processor::update_did",
+  "protocol::OperationProcessingContext<Published>::process",
+]
+spec = "Prism.Rotation.step"
+refinement = "Prism.Refinement.Rotation.update_refines"
+representation = "Prism.Refinement.Rotation.uniqueIds"
+obligation = "Terminate and agree on both decisions and resulting state, including rejected prefixes, under the named counting policy."
+tests = [
+  "rotation::failed_batches_preserve_the_published_state_and_outgoing_authority",
+  "rotation_tests::late_failure",
+  "rotation_tests::replace_last_master",
+]
+
+[[rules]]
+id = "ROT.HISTORY"
+target = "rotation"
+clauses = [
+  "method:575-595,641-654,658-672 (continue after failure, retained map, update postconditions)",
+]
+requirement = """
+Iterate ROT.ATOMIC in supplied order. Preserve a live master, unique reserved
+IDs including revoked records, and the selected key limit at every boundary.
+Rejections preserve the pre-state and do not stop subsequent rotations."""
+domain = "Arbitrary finite ordered key-only histories, fixed profile and key limit."
+assumptions = [
+  "Conditional initialization: unique retained IDs, a live master and the profile limit. Creation not verified.",
+  "Stable logical IDs; contextual batches only. No authorization, resolver or ledger ordering proof.",
+]
+spec = "Prism.Rotation.history"
+theorems = [
+  "Prism.Rotation.step_preserves",
+  "Prism.Rotation.history_preserves",
+  "Prism.Rotation.reserved_add_rejected",
+]
+production = [ "protocol::rotation::update" ]
+refinement = "Prism.Refinement.Rotation.history_refines"
+obligation = "Repeated generated calls agree with the retained-policy decisions and final map and head under fixed slot naming."
+tests = [ "Prism.Rotation.HistoryExamples", "rotation::failed_batches_preserve_the_published_state_and_outgoing_authority" ]
