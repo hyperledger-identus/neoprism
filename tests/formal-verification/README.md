@@ -181,20 +181,22 @@ shell and check the tracked files first.
 
 ## Manual GitHub Actions (#427)
 
-**Hosted evidence pending.** The [workflow](../../.github/workflows/formal-verification.yml)
-only accepts `workflow_dispatch`. GitHub normally requires a newly dispatched
-workflow on the [default branch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
-`--ref` selects the revision; it cannot register the workflow. A missing
-workflow or a local pass is not a hosted run.
+[Hosted run 51361185340](https://github.com/hyperledger-identus/neoprism/actions/runs/51361185340)
+passed on 2026-12-23 at `682db22fbef6d6fb53796439cfa969fb6ff17952` on
+`formal-verification`. All three Rust fixture tests passed. Lean checked
+`transition_refines` with only `propext`, `Classical.choice` and `Quot.sound`.
+The production probe translated `Paginated::total_pages` and compiled
+`Checks.DidPrism` without proving pagination correctness.
 
-On 2026-12-23, dispatch against `feat/fv-phase-one` at
-`e6d25d6b21ef24f6b398179f4fc23eb1a4bbf153` failed:
-`HTTP 404: workflow formal-verification.yml not found on the default branch`.
-The REST dispatch endpoint also returned `HTTP/2.0 404 Not Found`. No run
-was created. Merging into `formal-verification` alone won't register the
-workflow on the default branch (`main`).
+After online `just verify::setup`, the Ubuntu runner used `sudo -n unshare --net`,
+dropped privileges and ran `just verify::check` inside `nix develop --offline`.
+The network namespace changed from `net:[4026531833]` to `net:[4026532315]`.
+`ip -brief link` showed only `lo` (down), and `ip route` printed no routes.
 
-From the pushed `formal-verification` tip, dispatch and find the matching SHA:
+[PR #430](https://github.com/hyperledger-identus/neoprism/pull/430) registered
+the manual-only [workflow](../../.github/workflows/formal-verification.yml)
+on `main`. Dispatch on **`formal-verification`, not `main`**: the registration
+stub intentionally fails. From the pushed `formal-verification` tip, run:
 
 ```bash
 gh workflow run formal-verification.yml --ref formal-verification
@@ -203,14 +205,11 @@ gh run list --workflow formal-verification.yml --event workflow_dispatch \
   --json databaseId,headSha,status,url
 ```
 
-Use `gh run watch RUN_ID --exit-status` and `gh run view RUN_ID --log`.
-Record the successful URL and SHA here. Provisioning logs the revision and
-versions. Ubuntu's user namespace restrictions can block `unshare -Urn`, so
-the job uses `sudo unshare --net`, drops privileges and re-enters the shell
-with `nix develop --offline`. Compare the network namespace IDs and check
-for only a down loopback interface and no routes. Isolation failure stops the
-job. The last stage heading identifies extraction, translation, build or proof
-failures; rerun the corresponding recipe locally for details.
+Use the matching `databaseId` as `RUN_ID` in `gh run watch RUN_ID --exit-status`
+and `gh run view RUN_ID --log`. Check the revision, tool versions and network
+isolation in the logs. If provisioning succeeded, use the last stage heading
+to identify extraction, translation, build or proof failures and rerun the
+corresponding recipe locally.
 
 ## Inspect the Linux shell
 
